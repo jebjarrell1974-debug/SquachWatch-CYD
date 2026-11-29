@@ -121,6 +121,17 @@ bool     hungry();
 bool hibernating();
 void setHibernating(bool on);
 
+// What the last catch actually did to him, so the main screen can show it
+// rather than only the FOOD BOWL knowing. Set when a catch is eaten, taken
+// once by whoever draws him.
+//
+// Deliberately about the MEAL and not about the catch: a rare first-ever is
+// a FEAST, the fortieth tag of the day is a CRUMB, and a catch that arrives
+// past a cap still fills him, which is STUFFED. POISON is a DEAUTH or an
+// EVIL TWIN -- nothing to eat and he says so.
+enum class Bite : uint8_t { NONE, CRUMB, MEAL, FEAST, STUFFED, POISON };
+bool takeBite(Bite& b);
+
 // One line at a time, Line::NONE when he has nothing to add.
 Line        takeLine();
 const char* lineText(Line l);

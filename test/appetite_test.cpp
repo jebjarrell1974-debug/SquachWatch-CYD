@@ -376,6 +376,37 @@ int main() {
     ck("he is fed all the same -- food is not XP",
        Appetite::fullness() == AppetiteCfg::FULLNESS_MAX);
 
+    suite("Every meal reports its size to the main screen");
+    fresh();
+    Appetite::Bite bite = Appetite::Bite::NONE;
+    ck("nothing eaten, nothing to show", !Appetite::takeBite(bite));
+    feedOne(DetectionType::AXON, Rarity::RARE, 0xB001);
+    ck("a rare catch is a FEAST",
+       Appetite::takeBite(bite) && bite == Appetite::Bite::FEAST);
+    ck("and it is taken only once", !Appetite::takeBite(bite));
+    feedOne(DetectionType::FLOCK, Rarity::UNCOMMON, 0xB002);
+    ck("an uncommon catch is a MEAL",
+       Appetite::takeBite(bite) && bite == Appetite::Bite::MEAL);
+    feedOne(DetectionType::TILE, Rarity::COMMON, 0xB003);
+    ck("a common catch is a CRUMB",
+       Appetite::takeBite(bite) && bite == Appetite::Bite::CRUMB);
+    feedOne(DetectionType::DEAUTH, Rarity::RARE, 0xB004);
+    ck("a deauth is POISON, not a meal",
+       Appetite::takeBite(bite) && bite == Appetite::Bite::POISON);
+    // STUFFED is a CAP, not diminishing returns -- being bored of tags is
+    // not the same as being full, and only the cap makes him say so. Five
+    // rare catches of one type is 38+30+30+30 = 128 against the 100/hour
+    // cap, so the fifth arrives with no room left.
+    fresh();
+    for (uint32_t k = 0; k < 4; k++)
+        feedOne(DetectionType::RAVEN, Rarity::RARE, 0xC000 + k);
+    while (Appetite::takeBite(bite)) {}
+    ck("the hour's allowance is spent", Appetite::xpToday() == 100);
+    feedOne(DetectionType::RAVEN, Rarity::RARE, 0xC0FF);
+    ck("the next one past the cap is STUFFED, not nothing",
+       Appetite::takeBite(bite) && bite == Appetite::Bite::STUFFED);
+    ck("...and it still went in his belly", Appetite::fullness() > 70);
+
     suite("The day rolls, and the daily counters go with it");
     fresh();
     g_trusted = true; g_day = 20800;

@@ -94,6 +94,7 @@ uint32_t s_nowMs   = 0;
 uint32_t s_savedMs = 0;
 bool     s_stuffedSaid = false;     // the stuffed line, once a day
 
+Bite  s_bite = Bite::NONE;        // the last meal, for the main screen
 Stage s_stagePending = Stage::COUNT;
 bool  s_stageHave    = false;
 bool  s_stageUp      = false;
@@ -246,7 +247,7 @@ uint32_t currentDay() {
 
 void consume(const Rec& r) {
     const DetectionType t = (DetectionType)r.type;
-    if (isPoison(t)) { pushLine(Line::POISONED); return; }
+    if (isPoison(t)) { pushLine(Line::POISONED); s_bite = Bite::POISON; return; }
     if (isNoFood(t)) return;
     // The same device, again today: one meal per device per day.
     if (seenToday(r.hash)) return;
@@ -271,6 +272,12 @@ void consume(const Rec& r) {
     }
 
     feed(food);
+    // How big a mouthful that was, in the terms the screen cares about.
+    // Measured against the rarity bands rather than an absolute: a full
+    // common catch and a quartered rare are both honestly a MEAL.
+    if (food >= FOOD_RARE)          s_bite = Bite::FEAST;
+    else if (food >= FOOD_UNCOMMON) s_bite = Bite::MEAL;
+    else                            s_bite = Bite::CRUMB;
     if (gain) {
         // At the very top of the curve the XP cannot be banked, and an
         // allowance spent on nothing would have the FOOD BOWL counting a
@@ -287,9 +294,9 @@ void consume(const Rec& r) {
         }
     }
     if (!gain) {
-        if (capped && !s_stuffedSaid) {
-            s_stuffedSaid = true;
-            pushLine(Line::STUFFED);
+        if (capped) {
+            s_bite = Bite::STUFFED;
+            if (!s_stuffedSaid) { s_stuffedSaid = true; pushLine(Line::STUFFED); }
         }
     }
     if (firstEver) pushLine(Line::NEW_TASTE);
@@ -443,6 +450,7 @@ void begin() {
     s_lineHead = s_lineTail = 0;
     s_stageHave   = false;
     s_stuffedSaid = false;
+    s_bite        = Bite::NONE;
     s_savedMs     = 0;
     s_dirty       = false;
     // Picks up exactly where the saved state left off: no catching up for
@@ -595,6 +603,13 @@ Line takeLine() {
     const Line l = s_lineQ[s_lineTail];
     s_lineTail = (uint8_t)((s_lineTail + 1) % 4);
     return l;
+}
+
+bool takeBite(Bite& b) {
+    if (s_bite == Bite::NONE) return false;
+    b = s_bite;
+    s_bite = Bite::NONE;
+    return true;
 }
 
 bool takeStageChange(Stage& to, bool& up) {

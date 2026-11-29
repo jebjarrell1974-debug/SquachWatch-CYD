@@ -129,7 +129,8 @@ enum class Mood : uint8_t { IDLE, WAVE, SHOCKED, BOUNCE, SLEEPY, WALK, DANCE, WI
                             PUMP,      // a fist pumping, for rock-paper-scissors
                             ACT,       // an emote's pose -- see s_actPose
                             LEAN,      // leaning toward an edge, listening -- see s_leanStart
-                            TRIP };    // a stumble over nothing, then a look around
+                            TRIP,      // a stumble over nothing, then a look around
+                            CHEW };    // eating a catch -- see chomp() and s_chewStart
 
 // Which way a HIGHFIVE reaches: +1 right, -1 left. Set by whoever draws the
 // body just before it does -- the host always reaches right, the guest always
@@ -781,6 +782,13 @@ static uint32_t       GUM_HOLD_MS = 600;    // full size, wobbling, before it go
 static const uint32_t GUM_POP_MS_BASE = 400;
 static uint32_t       GUM_POP_MS = 400;
 static uint32_t s_gumStart = 0;
+// Eating. s_chewSize is 1 CRUMB, 2 MEAL, 3 FEAST -- how long he works at it
+// and how much comes off. See chomp().
+static uint32_t s_chewStart = 0;
+static uint8_t  s_chewSize  = 2;
+// Indexed by s_chewSize: 0 unused, 1 CRUMB, 2 MEAL, 3 FEAST. A feast is
+// worth watching; a crumb is over before it interrupts anything.
+static const uint32_t CHEW_MS[4] = { 900, 900, 1500, 2100 };
 // Waking stretch: anchored to its own start rather than to now %
 // STRETCH_MS, so the yawn peaks in the middle of the pose instead of
 // wherever the clock happened to be when he woke up.
@@ -1351,6 +1359,16 @@ static_assert((uint8_t)GrowthStage::ETERNAL == (uint8_t)Appetite::Stage::ETERNAL
 static bool s_legendPreview = false;
 void previewLegend(bool on) { s_legendPreview = on; }
 bool legendPreview() { return s_legendPreview; }
+
+// 0 while he is fed, ramping to 1 at empty. Drives how far he sinks and how
+// much showing off he is in the mood for -- a starving Squachy does not
+// juggle. Deliberately not wired into tempo(): that scales his SPEECH
+// timings too, and a hungry mascot who also reads slowly is just broken.
+static float hungerK() {
+    const uint8_t f = Appetite::fullness();
+    if (f >= AppetiteCfg::HUNGRY_BELOW) return 0.0f;
+    return 1.0f - (float)f / (float)AppetiteCfg::HUNGRY_BELOW;
+}
 
 static GrowthStage currentStage() {
     if (s_legendPreview) return GrowthStage::LEGEND;
@@ -2790,6 +2808,24 @@ bool consumePetUnlockCard() {
 }
 
 bool petUnlocked() { ensurePrefsLoaded(); return s_petUnlocked; }
+void chomp(uint8_t size) {
+    // Never over the top of a reaction that is still playing: a SHOCKED
+    // double-take at a Flock camera is more important than the fact he is
+    // also eating it, and the catch that caused both is the same catch.
+    if (mood == Mood::SHOCKED || s_onboardActive || jailed()) return;
+    // Never zero: zero is this file's "not running" sentinel for every
+    // timed flourish, and millis() genuinely returns 0 on its first call --
+    // which is exactly when the emulator starts one, and the chew then
+    // disqualified itself. One millisecond of error, no edge case.
+    const uint32_t now = millis();
+    s_chewSize  = size < 1 ? 1 : (size > 3 ? 3 : size);
+    s_chewStart = now ? now : 1;
+    mood        = Mood::CHEW;
+    moodUntil   = now + CHEW_MS[s_chewSize];
+}
+
+bool chewing() { return mood == Mood::CHEW; }
+
 bool clippyUnlocked() { ensurePrefsLoaded(); return s_clippyUnlocked; }
 bool toasterUnlocked() { ensurePrefsLoaded(); return s_toasterUnlocked; }
 bool anyPetUnlocked() { ensurePrefsLoaded(); return s_petUnlocked || s_clippyUnlocked || s_toasterUnlocked || s_ballUnlocked || s_meatyUnlocked || s_mothmanUnlocked; }
@@ -6522,6 +6558,15 @@ static void drawBody(TFT_eSPI& t, int cx, int hy, int headTopY, uint32_t now, Mo
         case VisitPose::PULL:   cx2 -= s_reachDir * S(4); break;
         default: break;
     }
+    // Chewing: the jaw works on a fast cycle and the whole head rides it.
+    // Hunger sinks him -- not a pose, just a couple of pixels of posture,
+    // which is enough to read as "flagging" without any new art.
+    if (m == Mood::CHEW && s_chewStart) {
+        const float ck = sinf((float)(now - s_chewStart) / 60.0f);
+        actHead += (int)(S(4) * (ck < 0 ? -ck : ck));
+    }
+    crouch += (int)(S(3) * hungerK());
+
     hy += crouch;
 
     using namespace Theme;
@@ -7979,6 +8024,44 @@ static void drawBody(TFT_eSPI& t, int cx, int hy, int headTopY, uint32_t now, Mo
                 const float ang = (float)i / 6.0f * 6.2831853f;
                 t.fillCircle(cx2 + (int)(cosf(ang) * d), hh + S(25) + (int)(sinf(ang) * d),
                              (int)(S(2) * (1.0f - pk)) + 1, blend(VAPOR_PINK, WHITE, 55));
+            }
+        }
+    }
+
+    // Eating. Morsels arc up off the floor into his mouth, one after
+    // another, and crumbs tumble off while he works. Primitives on a clock,
+    // like the gum above it: no art, no RAM, and it reads from across a desk
+    // -- the first version used single-pixel crumbs and was invisible.
+    if (m == Mood::CHEW && s_chewStart != 0) {
+        const uint32_t ce    = now - s_chewStart;
+        const uint32_t life  = CHEW_MS[s_chewSize > 3 ? 3 : s_chewSize];
+        const uint32_t BITE  = 420u;          // one mouthful, start to swallow
+        const int mouthY = hh + S(14);
+        const uint16_t food  = blend(AMBER, WHITE, 60);
+        const uint16_t crumb = blend(AMBER, VAPOR_YELLOW, 90);
+
+        if (ce < life) {
+            const uint32_t phase = ce % BITE;
+            // A morsel on the way up, from the floor on his bowl side.
+            if (phase < 260u) {
+                const float k  = (float)phase / 260.0f;
+                const int   sx = cx2 - S(22), sy = hh + S(42);
+                const int   mx = sx + (int)((cx2 - sx) * k);
+                const int   my = sy + (int)((mouthY - sy) * k)
+                                 - (int)(sinf(k * 3.14159f) * S(12));
+                const int   r  = S(3) - (int)(k * S(1));
+                t.fillCircle(mx, my, (r > 1 ? r : 1) + kb, keyCol);
+                t.fillCircle(mx, my, r > 1 ? r : 1, food);
+            } else {
+                // ...and the crumbs it knocked loose, falling away.
+                const float kk = (float)(phase - 260u) / (float)(BITE - 260u);
+                for (uint8_t i = 0; i < 3; i++) {
+                    const int side = (i == 1) ? 0 : (i == 0 ? -1 : 1);
+                    const int px = cx2 + side * (S(6) + (int)(kk * S(5)));
+                    const int py = mouthY + S(2) + (int)(kk * S(9));
+                    const int r  = (int)(S(2) * (1.0f - kk * 0.6f));
+                    t.fillCircle(px, py, r > 0 ? r : 1, crumb);
+                }
             }
         }
     }

@@ -2028,8 +2028,14 @@ static uint8_t stickStopsBuild(StickPt* out, uint8_t cap) {
             add(bar.x[2] + bar.w[2] / 2, bar.y + bar.h / 2);
         return n;
     }
-    if (state == AppState::DIARY || state == AppState::FOOD_BOWL) {
+    if (state == AppState::DIARY) {
         add(w / 2, h / 2);              // anywhere goes back
+        return n;
+    }
+    if (state == AppState::FOOD_BOWL) {
+        const Theme::ButtonBarGeom b = Theme::computeButtonBar(w, h);
+        add(b.x[0] + b.w[0] / 2, b.y + b.h / 2);   // BACK
+        add(b.x[2] + b.w[2] / 2, b.y + b.h / 2);   // SLEEP / WAKE
         return n;
     }
     if (state == AppState::OUTFIT) {
@@ -3774,8 +3780,11 @@ static bool stickBackPoint(StickPt& at) {
             return sweep([&](int x, int y) { return uiRawScanHitTest(x, y, w, h) == RawScanTap::BACK; });
         case AppState::ALERT:       return put(w / 3, h / 2);   // the plate: a tap anywhere dismisses
         case AppState::WATCH_ALERT: return put(w / 2, h / 3);
+        case AppState::FOOD_BOWL: {
+            const Theme::ButtonBarGeom b = Theme::computeButtonBar(w, h);
+            return put(b.x[0] + b.w[0] / 2, b.y + b.h / 2);     // its own BACK button
+        }
         case AppState::DIARY:
-        case AppState::FOOD_BOWL:
         case AppState::OUTFIT:      return put(w / 2, h / 2);   // a tap away from the arrows goes back
         // Screens whose BACK is only found by a test that answers without
         // acting. The choice on a question screen is the safe one.
@@ -8740,6 +8749,24 @@ void loop() {
     // bubble free: "I could eat" is not worth interrupting an ALERT for, and
     // the module keeps four lines waiting. Six seconds apart so a poisoned
     // line and a new-taste line do not land on top of each other.
+    // He eats what he catches, and you watch him do it. POLLED from the
+    // main screen rather than fired from the catch itself, which is what
+    // guarantees it can never sit in front of an ALERT: a catch that raises
+    // a card is not on CLEAR, so the mouthful waits until the card is gone.
+    // POISON is left out on purpose -- the attack shudder already in
+    // Event::DETECTION says it better than a chew would.
+    if (state == AppState::CLEAR && !Security::locked()) {
+        Appetite::Bite bite;
+        if (Appetite::takeBite(bite)) {
+            switch (bite) {
+                case Appetite::Bite::FEAST:   Squachy::chomp(3); break;
+                case Appetite::Bite::MEAL:    Squachy::chomp(2); break;
+                case Appetite::Bite::CRUMB:
+                case Appetite::Bite::STUFFED: Squachy::chomp(1); break;
+                default: break;
+            }
+        }
+    }
     if (state == AppState::CLEAR && !Security::locked()) {
         static uint32_t s_appetiteSaidMs = 0;
         if (!s_appetiteSaidMs || (now - s_appetiteSaidMs) > 6000u) {
@@ -12830,10 +12857,17 @@ void loop() {
             break;
         }
         case AppState::FOOD_BOWL: {
-            drawTwoBand([&](TFT_eSPI& t, bool) { uiFoodBowlTick(t, now, engine); });
+            drawTwoBand([&](TFT_eSPI& t, bool advance) { uiFoodBowlTick(t, now, engine, advance); });
+            // A real button bar, so a tap anywhere else does nothing: with
+            // HIBERNATE on the bar, "tap anywhere goes back" would make the
+            // switch unreachable on the half of the screen he stands on.
             if (tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
                 lastTouch = now;
-                enterClear();
+                switch (uiFoodBowlHit(tp.x, tp.y, tft.width(), tft.height())) {
+                    case FoodBowlTap::BACK:      enterClear(); break;
+                    case FoodBowlTap::HIBERNATE: Appetite::setHibernating(!Appetite::hibernating()); break;
+                    default: break;
+                }
             }
             break;
         }

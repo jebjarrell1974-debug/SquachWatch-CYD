@@ -54,6 +54,14 @@ namespace Squachy {
                  int8_t rssi = 0,
                  Confidence conf = Confidence::HIGH_CONF);
 
+    // He just ate something. `size` is 1 a crumb, 2 a meal, 3 a feast --
+    // Appetite::Bite maps straight onto it. Sets his chewing animation and
+    // nothing else: this NEVER delays an alert, because main.cpp only calls
+    // it from the main screen, after any card has had its turn.
+    void chomp(uint8_t size);
+    // True while he is mid-mouthful, so nothing else grabs his pose.
+    bool chewing();
+
     // Carry him with a finger. The CLEAR screen calls this every frame
     // of a drag that began with a successful press-and-hold on him --
     // a stroke that never held is still petting, and still reports

@@ -754,6 +754,15 @@ void pollSerial() {
         if (strcasecmp(line, "EXT ROT") == 0) { g_consoleExt = 2; continue; }
 #endif
         if (strcasecmp(line, "CLIPPY") == 0) { g_consoleClippy = true; continue; }
+        // CHEW [1-3]: make him eat on demand -- 1 a crumb, 2 a meal, 3 a
+        // feast. Only the animation; it hands out no food and no XP, so it
+        // cannot be used to fatten him up.
+        if (strncasecmp(line, "CHEW", 4) == 0 && (line[4] == 0 || line[4] == ' ')) {
+            const int n = line[4] == ' ' ? atoi(line + 5) : 3;
+            Squachy::chomp((uint8_t)(n < 1 ? 3 : n));
+            Serial.printf("[chew] size %d\n", n < 1 ? 3 : n);
+            continue;
+        }
         // The yeti pet's dances, on demand: now if he is there, else he comes on.
         if (strcasecmp(line, "YETI DISCO") == 0) { Pet::yetiDance(0); Serial.println("[yeti] disco"); continue; }
         if (strcasecmp(line, "YETI FLOSS") == 0) { Pet::yetiDance(1); Serial.println("[yeti] floss"); continue; }

@@ -571,6 +571,18 @@ int main(int argc, char** argv) {
     // get rendered.
     Appetite::begin();
     if (const char* st = getenv("SQUACHSIM_STAGE")) simSetStage((uint8_t)atoi(st));
+    // SQUACHSIM_HUNGRY=<awake minutes> runs his hunger clock forward, which
+    // is the only way to look at an empty bowl without waiting ten hours.
+    // SQUACHSIM_CHEW=1..3 starts him on a mouthful, so the eating animation
+    // can be looked at without waiting for a real catch.
+    if (const char* cw = getenv("SQUACHSIM_CHEW")) {
+        const int n = atoi(cw);
+        if (n > 0) Squachy::chomp((uint8_t)n);
+    }
+    if (const char* hg = getenv("SQUACHSIM_HUNGRY")) {
+        const int m = atoi(hg);
+        if (m > 0) Appetite::devFastForward((uint32_t)m);
+    }
     // Settings' own cycle* mutators are the only public way in, so walk
     // them to the requested index rather than reaching past the API.
     if (themeIdx >= 0) while ((int)Settings::paletteIndex() != themeIdx % (int)Theme::PALETTE_COUNT) Settings::cyclePalette();
@@ -956,7 +968,7 @@ int main(int argc, char** argv) {
         else if (screen == "ignorelist") uiIgnoreListTick(frame, t);
         else if (screen == "light")    uiLightTick(frame, t, engine);
         else if (screen == "diary")    uiDiaryTick(frame, t, engine);
-        else if (screen == "foodbowl") uiFoodBowlTick(frame, t, engine);
+        else if (screen == "foodbowl") uiFoodBowlTick(frame, t, engine, true);
         else if (screen == "stagecard") uiOutfitUnlockTick(frame, t, engine);
         else if (screen == "desk")     uiDeskTick(frame, t, engine);
         else if (screen == "zonecard") { uiClearTick(frame, t, engine, true, false); uiZoneCardDraw(frame, t); }
