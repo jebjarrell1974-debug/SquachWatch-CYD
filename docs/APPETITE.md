@@ -273,14 +273,22 @@ Measured on `[env:cyd]`, against the same tree without any of this:
 | | before | after | added |
 |---|---|---|---|
 | RAM | 101,704 | 104,208 | **+2,504 bytes** |
-| Flash | 1,870,357 | 1,879,325 | **+8,968 bytes** |
+| Flash | 1,870,357 | 1,879,353 | **+8,996 bytes** |
 
 Most of the RAM is the 2 KB daily per-device table; the rest is the catch
 queue and the saved state. The target was about 3 KB for the whole module.
 
-Flash on this board is tight — the 2.8" CYD build sits at about 95.7% full
-after this — so if you add to the appetite, watch the `Flash:` line
-PlatformIO prints at the end of a build.
+Flash on this board is tight. The 2.8" CYD build sits at **95.6%** after
+this. What that leaves is **84.7 KB of headroom in each of the two 1.875 MB
+app slots** in `partitions_ota.csv`, so over-the-air updates still fit — but
+if you add to the appetite, watch the `Flash:` line PlatformIO prints at the
+end of a build, because that is the budget you are spending, not RAM.
+
+The NVS partition is 20 KB and already shared by about a dozen namespaces.
+The appetite's own blob is 83 bytes, written at most once every five
+minutes, which works out at roughly one erase per page every ten hours —
+about 120 years against the flash's 100,000-cycle rating, and a fifth of
+the pressure `saveLifetime()` already puts on it by writing once a minute.
 
 ---
 
