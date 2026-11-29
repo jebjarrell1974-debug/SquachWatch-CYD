@@ -786,6 +786,9 @@ static uint32_t s_gumStart = 0;
 // and how much comes off. See chomp().
 static uint32_t s_chewStart = 0;
 static uint8_t  s_chewSize  = 2;
+// A mouthful waiting for him to finish reacting. See chomp().
+static uint8_t  s_chewWant   = 0;
+static uint32_t s_chewWantAt = 0;
 // Indexed by s_chewSize: 0 unused, 1 CRUMB, 2 MEAL, 3 FEAST. A feast is
 // worth watching; a crumb is over before it interrupts anything.
 static const uint32_t CHEW_MS[4] = { 900, 900, 1500, 2100 };
@@ -2809,19 +2812,23 @@ bool consumePetUnlockCard() {
 
 bool petUnlocked() { ensurePrefsLoaded(); return s_petUnlocked; }
 void chomp(uint8_t size) {
-    // Never over the top of a reaction that is still playing: a SHOCKED
-    // double-take at a Flock camera is more important than the fact he is
-    // also eating it, and the catch that caused both is the same catch.
-    if (mood == Mood::SHOCKED || s_onboardActive || jailed()) return;
-    // Never zero: zero is this file's "not running" sentinel for every
-    // timed flourish, and millis() genuinely returns 0 on its first call --
-    // which is exactly when the emulator starts one, and the chew then
-    // disqualified itself. One millisecond of error, no edge case.
-    const uint32_t now = millis();
-    s_chewSize  = size < 1 ? 1 : (size > 3 ? 3 : size);
-    s_chewStart = now ? now : 1;
-    mood        = Mood::CHEW;
-    moodUntil   = now + CHEW_MS[s_chewSize];
+    // QUEUED, not played here -- and that distinction is the whole of it.
+    //
+    // The catch that feeds him is the same catch that startles him, and
+    // Event::DETECTION sets SHOCKED for 1400 ms. The first version of this
+    // refused to chew while SHOCKED, which meant the chew never once ran on
+    // a real catch: it was always refused by the double-take it was caused
+    // by. It is right that the double-take wins -- a Flock camera matters
+    // more than his lunch -- so the mouthful WAITS for it instead of being
+    // thrown away. tick() starts it the moment he is free.
+    //
+    // Waiting here also means the chew is stamped from tick()'s clock
+    // rather than millis(). Those are the same on the board, but the
+    // emulator's renderer runs its own, and millis() returns 0 on its very
+    // first call -- which is this file's "not running" sentinel.
+    if (s_onboardActive || jailed()) return;
+    s_chewWant   = size < 1 ? 1 : (size > 3 ? 3 : size);
+    s_chewWantAt = millis();
 }
 
 bool chewing() { return mood == Mood::CHEW; }
@@ -8506,6 +8513,22 @@ void tick(TFT_eSPI& t, int cx, int topY, int availHeight, uint32_t now,
 
     // Expire a triggered mood back to idle
     if (mood != Mood::IDLE && now > moodUntil) mood = Mood::IDLE;
+
+    // A mouthful that has been waiting for the double-take to finish. Only
+    // from a settled pose -- it must not cut off a reaction, a pet or an
+    // emote -- and it gives up after a few seconds so a catch from a while
+    // ago does not surface as a chew out of nowhere.
+    if (s_chewWant) {
+        if (millis() - s_chewWantAt > 6000u) {
+            s_chewWant = 0;
+        } else if (mood == Mood::IDLE || mood == Mood::WALK) {
+            s_chewSize  = s_chewWant;
+            s_chewWant  = 0;
+            s_chewStart = now ? now : 1;
+            mood        = Mood::CHEW;
+            moodUntil   = now + CHEW_MS[s_chewSize];
+        }
+    }
     if (s_legendary && now >= s_legendaryUntil) s_legendary = false;
 
     // Random idle fun: bounce/wave + a quip, only when nothing else
