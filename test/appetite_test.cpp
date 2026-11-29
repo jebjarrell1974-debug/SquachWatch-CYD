@@ -336,6 +336,46 @@ int main() {
     ck("because the lifetime count is untouched by any of this",
        lifetime == 600);
 
+    // -----------------------------------------------------------------
+    // The top of the curve. Everything below was found by reading the code
+    // back on a real board that was nowhere near level 99 -- none of it
+    // would have shown up for about two hundred days of use.
+    suite("The top of the curve behaves like every other level");
+    fresh();
+    memset(byType, 0, sizeof byType);
+    byType[(uint8_t)DetectionType::AXON] = 3267;        // 98,010 XP: exactly level 99
+    Appetite::migrate(byType, N, 3267, &rarityOf);
+    ck("level 99, at the ceiling",
+       Appetite::level() == 99 && Appetite::xp() == 98010);
+    ck("the XP bar reads FULL at the top, not empty",
+       Appetite::xpIntoLevel() == Appetite::xpSpanOfLevel());
+    ck("...and the span is a real width, not zero",
+       Appetite::xpSpanOfLevel() == 1990);
+
+    suite("An ETERNAL Squachy can still starve");
+    // A fresh board starts at FULLNESS_START (70), not full: 70 points at
+    // six awake minutes each empties him, then the two-hour grace, then one
+    // hour of actual loss.
+    Appetite::devFastForward(70 * 6 + 3 * 60);
+    ck("one starve hour costs 8% of the top level's span (159), not 1 XP",
+       Appetite::xp() == 98010 - 159);
+    ck("...which is enough to actually drop him off the top",
+       Appetite::level() == 98 && Appetite::stage() != Stage::ETERNAL);
+
+    suite("A capped Squachy does not spend a day's allowance on nothing");
+    fresh();
+    memset(byType, 0, sizeof byType);
+    byType[(uint8_t)DetectionType::AXON] = 3267;
+    Appetite::migrate(byType, N, 3267, &rarityOf);
+    ck("no XP today yet", Appetite::xpToday() == 0);
+    for (uint32_t k = 0; k < 5; k++)
+        feedOne(DetectionType::FLOCK, Rarity::RARE, 0xF000 + k);
+    ck("XP cannot go past the ceiling", Appetite::xp() == 98010);
+    ck("and the day's allowance was not spent on it either",
+       Appetite::xpToday() == 0);
+    ck("he is fed all the same -- food is not XP",
+       Appetite::fullness() == AppetiteCfg::FULLNESS_MAX);
+
     suite("The day rolls, and the daily counters go with it");
     fresh();
     g_trusted = true; g_day = 20800;

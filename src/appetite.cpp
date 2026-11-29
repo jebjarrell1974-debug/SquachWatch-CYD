@@ -181,7 +181,14 @@ void markSeen(uint32_t h) {
     s_seen[i] = h;
 }
 
+// The width of a level: what the bar measures and what the starve loss is a
+// percentage of. The top level needs its own answer -- xpForLevel(100)
+// clamps back to xpForLevel(99), so the subtraction gives ZERO there, the
+// starve loss floors at 1 XP an hour and an ETERNAL Squachy becomes
+// immune to starving (1,970 starve hours to drop a level, against 13 at
+// level 98). Carry the curve on past the top instead.
 uint32_t xpSpan(uint8_t level) {
+    if (level >= LEVEL_MAX) return LEVEL_XP_K * (2u * (uint32_t)LEVEL_MAX + 1u);
     return xpForLevel((uint8_t)(level + 1)) - xpForLevel(level);
 }
 
@@ -265,12 +272,25 @@ void consume(const Rec& r) {
 
     feed(food);
     if (gain) {
-        s_s.xpToday    = (uint16_t)(s_s.xpToday + gain);
-        s_s.xpThisHour = (uint16_t)(s_s.xpThisHour + gain);
-        setXp(s_s.xp + gain);
-    } else if (capped && !s_stuffedSaid) {
-        s_stuffedSaid = true;
-        pushLine(Line::STUFFED);
+        // At the very top of the curve the XP cannot be banked, and an
+        // allowance spent on nothing would have the FOOD BOWL counting a
+        // day's learning he never did.
+        const uint32_t ceiling = xpForLevel(LEVEL_MAX);
+        if (s_s.xp >= ceiling) {
+            gain = 0;
+            capped = true;
+        } else {
+            if (s_s.xp + gain > ceiling) gain = (uint16_t)(ceiling - s_s.xp);
+            s_s.xpToday    = (uint16_t)(s_s.xpToday + gain);
+            s_s.xpThisHour = (uint16_t)(s_s.xpThisHour + gain);
+            setXp(s_s.xp + gain);
+        }
+    }
+    if (!gain) {
+        if (capped && !s_stuffedSaid) {
+            s_stuffedSaid = true;
+            pushLine(Line::STUFFED);
+        }
     }
     if (firstEver) pushLine(Line::NEW_TASTE);
     s_dirty = true;
@@ -544,6 +564,10 @@ bool     starving()     { return s_s.fullness == 0; }
 bool     hungry()       { return s_s.fullness < HUNGRY_BELOW; }
 
 uint32_t xpIntoLevel() {
+    // At the top there is nothing to be part-way through: he is all the way
+    // along it. Without this the bar reads EMPTY at level 99, which is the
+    // opposite of what it means.
+    if (level() >= LEVEL_MAX) return xpSpanOfLevel();
     const uint32_t base = xpForLevel(level());
     return s_s.xp > base ? s_s.xp - base : 0;
 }
