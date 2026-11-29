@@ -365,7 +365,7 @@ static void simSetStage(uint8_t want) {
 static void usage() {
     fprintf(stderr,
         "usage: squachsim <screen> [out.png] [options]\n"
-        "  screens: clear log alert settings detfilter power diary foodbowl hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora\n"
+        "  screens: clear log alert settings detfilter power diary foodbowl stagecard hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora\n"
         "  lora              the T-Deck's LORA page on a made-up band (sim/lora_sim.cpp), at\n"
         "                    Bluff Creek; render it --size 320x240. --tab 1 opens MESHCORE.\n"
         "                    SQUACHSIM_LORAQUIET=s: no packets for s seconds before the capture\n"
@@ -957,6 +957,7 @@ int main(int argc, char** argv) {
         else if (screen == "light")    uiLightTick(frame, t, engine);
         else if (screen == "diary")    uiDiaryTick(frame, t, engine);
         else if (screen == "foodbowl") uiFoodBowlTick(frame, t, engine);
+        else if (screen == "stagecard") uiOutfitUnlockTick(frame, t, engine);
         else if (screen == "desk")     uiDeskTick(frame, t, engine);
         else if (screen == "zonecard") { uiClearTick(frame, t, engine, true, false); uiZoneCardDraw(frame, t); }
         else if (screen == "holidaycard") { December::setForce(1); uiClearTick(frame, t, engine, true, false); December::cardDraw(frame, t); }
@@ -1333,6 +1334,15 @@ int main(int argc, char** argv) {
         }
         Appetite::devFastForward(260);            // peckish, not starving
         uiFoodBowlInit(frame);
+    }
+    else if (screen == "stagecard") {
+        // The growth-stage celebration -- the one full-screen path the
+        // appetite adds that nothing else ever runs. --pose N is the stage
+        // reached (default MYTHIC); --pose 0 draws the "STAGE LOST" face of
+        // it, which is the same card going the other way.
+        const uint8_t st = (poseIdx >= 0 && poseIdx < 8) ? (uint8_t)poseIdx : 4;
+        if (st) simSetStage(st);
+        uiStageUnlockInit(frame, st ? st : 3, st != 0);
     }
     else if (screen == "dex") {
         // Eleven of the seventeen caught, through the engine's own door, with
