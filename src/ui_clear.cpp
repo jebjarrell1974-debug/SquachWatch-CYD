@@ -3249,13 +3249,27 @@ static bool mineColumn()   { return MyAlerts::count() > 0; }
 static bool beaconFolded() { return mineColumn() && Settings::typeEnabled(DetectionType::IBEACON); }
 
 static uint16_t counterCount(const DetectionEngine& eng, DetectionType t) {
-    uint16_t n = eng.countByType(t);
-    if (t == DetectionType::AIRTAG && beaconFolded()) n += eng.countByType(DetectionType::IBEACON);
+    // The TRACKER column counts tags NOT known to be with their owner. A tag
+    // beside the person who owns it is their property; a tag that has been
+    // apart from its owner is the one that means something may be following
+    // you, and it is the only one worth a number on the front screen. In a
+    // dense building the two differ by everything: 41 Find My emitters
+    // answered in two minutes on this board and every single one of them was
+    // reporting its owner present, so the old count read 118 (it leaked too)
+    // while the honest answer was zero. Owner-present tags are still logged,
+    // still in the LOG, still in the Dex, and still feed Squachy -- they just
+    // do not raise a number that is supposed to mean "look at this".
+    // The beacons folded in below keep their full count: a shop beacon has no
+    // owner to be with or apart from, and that column is a beacon tally.
     if (t == DetectionType::AIRTAG) {
-        n += eng.countByType(DetectionType::GOOGLE_TAG)
-           + eng.countByType(DetectionType::TILE)
-           + eng.countByType(DetectionType::SAMSUNG_TAG);
+        uint16_t n = eng.countSeparatedByType(DetectionType::AIRTAG)
+                   + eng.countSeparatedByType(DetectionType::GOOGLE_TAG)
+                   + eng.countSeparatedByType(DetectionType::TILE)
+                   + eng.countSeparatedByType(DetectionType::SAMSUNG_TAG);
+        if (beaconFolded()) n += eng.countByType(DetectionType::IBEACON);
+        return n;
     }
+    uint16_t n = eng.countByType(t);
     // A Ring doorbell is a camera, and on a row this tight that is the
     // level the column needs to work at. It keeps its own type, colour,
     // icon and name everywhere else -- the LOG still says RING -- and the

@@ -100,6 +100,7 @@ void DetectionEngine::clearLog() {
     _logHead = 0;
     _latest = nullptr;
     memset(_typeCounts, 0, sizeof(_typeCounts));
+    memset(_typeCountsSep, 0, sizeof(_typeCountsSep));
 }
 
 const Detection* DetectionEngine::logAt(uint8_t idx) const {
@@ -113,6 +114,7 @@ const Detection* DetectionEngine::logAt(uint8_t idx) const {
 void DetectionEngine::resetLifetime() {
     _lifetimeTotal = 0;
     memset(_typeCounts, 0, sizeof(_typeCounts));
+    memset(_typeCountsSep, 0, sizeof(_typeCountsSep));
 }
 
 void DetectionEngine::pushLog(const Detection& d) {
@@ -125,6 +127,12 @@ void DetectionEngine::pushLog(const Detection& d) {
     if (_logCount < LOG_CAP) _logCount++;
     if ((uint8_t)d.type < (uint8_t)DetectionType::COUNT) {
         _typeCounts[(uint8_t)d.type]++;
+        // On the board this is recounted from the ring by expireStale(),
+        // which is a no-op here -- so it is kept in step at the push
+        // instead. Without it the TRACKER column previews as a permanent
+        // zero in the emulator, which is exactly the kind of difference
+        // that sends somebody hunting a bug in the drawing code.
+        if (d.owner != OWNER_WITH) _typeCountsSep[(uint8_t)d.type]++;
         _lifetimeByType[(uint8_t)d.type]++;   // the DEX and the outfits read this
     }
     _lifetimeTotal++;

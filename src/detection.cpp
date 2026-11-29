@@ -966,6 +966,7 @@ void DetectionEngine::resetLifetime() {
     _prefs.putUInt("total", 0);
     for (uint8_t i = 0; i < (uint8_t)DetectionType::COUNT; i++) {
         _typeCounts[i]     = 0;
+        _typeCountsSep[i]  = 0;
         _lifetimeByType[i] = 0;
     }
     saveLifetimeByType();
@@ -3145,6 +3146,7 @@ void DetectionEngine::expireStale() {
     // loop that was already walking all 64 rows. It runs on loop(), never on
     // a radio task.
     uint16_t tally[(uint8_t)DetectionType::COUNT] = {0};
+    uint16_t tallySep[(uint8_t)DetectionType::COUNT] = {0};
     for (uint8_t i = 0; i < _logCount; i++) {
         uint8_t slot = (_logHead + LOG_CAP - 1 - i) % LOG_CAP;
         // Signed: lastSeen is written from the radio tasks and can land a
@@ -3168,10 +3170,18 @@ void DetectionEngine::expireStale() {
             }
         }
         // Whatever this row ended up as, after the decision above.
-        if (_log[slot].active && (uint8_t)_log[slot].type < (uint8_t)DetectionType::COUNT)
+        if (_log[slot].active && (uint8_t)_log[slot].type < (uint8_t)DetectionType::COUNT) {
             tally[(uint8_t)_log[slot].type]++;
+            // Trail::noteOwner() keeps this field current on every repeat
+            // sighting, so a tag that walks away from its phone moves from
+            // OWNER_WITH to OWNER_AWAY and starts counting here by itself.
+            if (_log[slot].owner != OWNER_WITH) tallySep[(uint8_t)_log[slot].type]++;
+        }
     }
-    for (uint8_t k = 0; k < (uint8_t)DetectionType::COUNT; k++) _typeCounts[k] = tally[k];
+    for (uint8_t k = 0; k < (uint8_t)DetectionType::COUNT; k++) {
+        _typeCounts[k]    = tally[k];
+        _typeCountsSep[k] = tallySep[k];
+    }
 }
 
 const Detection* DetectionEngine::logAt(uint8_t idx) const {

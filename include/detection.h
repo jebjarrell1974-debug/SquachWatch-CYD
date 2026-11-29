@@ -258,6 +258,25 @@ public:
     uint32_t latestSeq() const { return _latestSeq; }
     uint16_t countByType(DetectionType t) const { return _typeCounts[(uint8_t)t]; }
 
+    // The same live count, minus every row we positively know is sitting
+    // with its owner. A tracker next to the person who owns it is their
+    // property, not surveillance -- it is the SEPARATED ones that mean
+    // somebody may be being followed, which is what Apple's own alerts and
+    // the DULT standard key on too. Measured in a dense flat 2026-11-29:
+    // 431 tag sightings in 110 seconds, every one the short owner-present
+    // frame, not one separated. Counting those made the headline number
+    // read like a threat when nothing was wrong.
+    //
+    // Deliberately "not known to be WITH an owner" rather than "known to be
+    // AWAY from one": owner state only exists for Find My (frame 0x02/0x19)
+    // and Find Hub (frame 0x41), so an inclusive test would silently zero
+    // Tile and the Samsung tags, which never report it. Unpaired tags
+    // (OWNER_UNKNOWN) keep counting as well -- a tag nobody has claimed is
+    // exactly the one worth a second look.
+    uint16_t countSeparatedByType(DetectionType t) const {
+        return ((uint8_t)t < (uint8_t)DetectionType::COUNT) ? _typeCountsSep[(uint8_t)t] : 0u;
+    }
+
     // Lifetime total across reboots (persisted to NVS), unlike the
     // live _typeCounts above which decay when a detection goes stale.
     uint32_t lifetimeTotal() const { return _lifetimeTotal; }
@@ -826,6 +845,10 @@ private:
 
     // Live counters (one per DetectionType)
     uint16_t _typeCounts[(uint8_t)DetectionType::COUNT] = {0};
+    // Rows of each type NOT known to be with their owner. Recounted beside
+    // _typeCounts in expireStale(), from the same walk, so the two can never
+    // disagree about what is in the log. See countSeparatedByType().
+    uint16_t _typeCountsSep[(uint8_t)DetectionType::COUNT] = {0};
 
     SdLog       _sd;
     Preferences _prefs;
