@@ -683,13 +683,15 @@ DetectionType lookupMfgId(uint16_t mfgId) {
 // good against a real tag, which the previous subtype-only check was
 // not. Scans the whole raw advertisement for either of two sequences.
 //
-// PATTERN 1: 1E FF 4C 00
+// PATTERN 1 (REMOVED 2026-11-29): 1E FF 4C 00
 //   0x1E is an AD structure LENGTH byte (30), 0xFF is the AD type
-//   "manufacturer specific", 4C 00 is Apple. So this matches any Apple
-//   manufacturer advert that is exactly 30 bytes -- NOT a subtype test,
-//   which is what the old code here mistook it for. That is why this
-//   file used to accept a subtype of 0x1E: there is no such Apple
-//   subtype, and that branch never once fired.
+//   "manufacturer specific", 4C 00 is Apple. So it matched any Apple
+//   manufacturer advert exactly 30 bytes long -- NOT a subtype test,
+//   which is what the code here originally mistook it for.
+//   Taken out because that is nearly every Apple device: AirDrop,
+//   AirPlay, Handoff, Nearby Action and Nearby Info all come through at
+//   full length and all read as trackers. Patterns 2-4 below match both
+//   real cases wherever they sit in the advert, so nothing is lost.
 //
 // PATTERN 2: 4C 00 12 19
 //   Apple, type 0x12 (Find My), payload length 0x19. The beacon a tag
@@ -718,20 +720,28 @@ static bool isAirTagPairing(const uint8_t* p, uint8_t left) {
 
 bool isAirTagPayload(const uint8_t* payload, uint8_t len) {
     if (!payload || len < 4) return false;
+    // There used to be a third arm here, and it was the loosest thing in
+    // this file: a full-length Apple manufacturer block (1E FF 4C 00) whose
+    // first Continuity type was anything but 0x07 returned true on the spot,
+    // without ever asking whether the advert was Find My at all. Apple's
+    // Continuity types run 0x05 AirDrop, 0x07 Proximity Pairing, 0x09
+    // AirPlay, 0x0C Handoff, 0x0F Nearby Action, 0x10 Nearby Info, 0x12
+    // Find My -- so an iPhone announcing AirPlay, or a Mac offering Handoff,
+    // came back as a tracker. In a block of flats that is most of the count,
+    // and worse, those rows print no [tag] line (airTagFrame finds no 0x12
+    // structure and returns 0), so they inflated the tile while staying
+    // invisible on the console. See airtag_class_test.
+    //
+    // Both real cases are matched by the two checks below wherever they sit
+    // in the advert, so nothing is lost by requiring the structure to say
+    // Find My or to carry the AirTag's own pairing model.
     for (uint8_t i = 0; i + 3 < len; i++) {
-        if (payload[i] == 0x1E && payload[i + 1] == 0xFF &&
-            payload[i + 2] == 0x4C && payload[i + 3] == 0x00) {
-            // A 30-byte Apple block whose type byte is 0x07 is Proximity
-            // Pairing: an AirTag not yet set up (model 00 55), or AirPods and
-            // the other headphones, which used to come up as AIRTAG here.
-            // 0x12 is the offline-finding block a set-up tag sends. Anything
-            // else keeps the old loose match.
-            if (i + 4 < len && payload[i + 4] == 0x07)
-                return isAirTagPairing(payload + i + 2, (uint8_t)(len - i - 2));
-            return true;
-        }
+        // Find My: 4C 00 12, then the body length -- 0x19 separated from its
+        // owner, 0x02 the short frame sent while the owner is close.
         if (payload[i] == 0x4C && payload[i + 1] == 0x00 && payload[i + 2] == 0x12 &&
             (payload[i + 3] == 0x19 || payload[i + 3] == 0x02)) return true;
+        // Proximity Pairing with the AirTag's model number: a tag nobody has
+        // set up yet. AirPods share the block and are rejected on the model.
         if (isAirTagPairing(payload + i, (uint8_t)(len - i))) return true;
     }
     return false;

@@ -2213,6 +2213,14 @@ void DetectionEngine::postBle(Detection d) {
 
 void DetectionEngine::postLora(Detection d) {
     if (!Settings::typeEnabled(d.type)) return;
+    // Every other path that walks _log and moves _typeCounts holds this --
+    // postBle on the NimBLE host task, processWiFiQ and processDeauthQ and
+    // expireStale on the loop. This one did not, so a LoRa frame arriving
+    // while the Bluetooth task was mid-pushLog could read a half-written
+    // row or lose a counter update. Latent rather than live on the CYD
+    // (SQUACH_LORA is off there, so this function is not even built), but
+    // it is one line and the invariant should not have a hole in it.
+    LogLock lock;
     const uint32_t now = millis();
     for (uint8_t i = 0; i < _logCount; i++) {
         const uint8_t slot = (_logHead + LOG_CAP - 1 - i) % LOG_CAP;
@@ -2945,6 +2953,20 @@ void DetectionEngine::processWiFiQ() {
 
 void DetectionEngine::pushLog(const Detection& d) {
     LogLock lock;
+    // The slot about to be overwritten may still hold an ACTIVE row, and
+    // expireStale() -- the only other place that touches _typeCounts
+    // downwards -- can only see rows STILL IN the ring. So evicting a live
+    // row here used to drop its decrement on the floor for good, and the
+    // live counters grew without bound: on a board in a flat full of
+    // rotating Apple addresses the TAG tile read 118 while the whole log
+    // holds 64 rows across every type put together. A live count larger
+    // than the table backing it is the tell.
+    {
+        Detection& out = _log[_logHead];
+        if (out.active && (uint8_t)out.type < (uint8_t)DetectionType::COUNT &&
+            _typeCounts[(uint8_t)out.type] > 0)
+            _typeCounts[(uint8_t)out.type]--;
+    }
     _log[_logHead] = d;
     _log[_logHead].prevRssi = d.rssi;                 // no trend on a first sight
     _log[_logHead].prevAt   = (uint8_t)(millis() >> 11);
@@ -3111,6 +3133,18 @@ static_assert((uint8_t)DetectionType::COUNT <= SpamWatch::TYPES, "SpamWatch is s
 void DetectionEngine::expireStale() {
     LogLock lock;
     uint32_t now = millis();
+    // Recounted from the ring on every sweep, not just adjusted. _typeCounts
+    // is documented right where it is declared as the LIVE count -- the rows
+    // still in the log and still active -- so the log is the authority and
+    // this makes it say so. Paired ++/-- bookkeeping is only ever as good as
+    // its last missed pair: one such miss (an active row evicted from a full
+    // ring, whose decrement nothing could reach) had the TAG tile reading 118
+    // out of a log that holds 64 rows across every type put together, and it
+    // had been accumulating since boot. A recount cannot drift, cannot be
+    // left behind by a path somebody adds later, and costs one pass over a
+    // loop that was already walking all 64 rows. It runs on loop(), never on
+    // a radio task.
+    uint16_t tally[(uint8_t)DetectionType::COUNT] = {0};
     for (uint8_t i = 0; i < _logCount; i++) {
         uint8_t slot = (_logHead + LOG_CAP - 1 - i) % LOG_CAP;
         // Signed: lastSeen is written from the radio tasks and can land a
@@ -3133,7 +3167,11 @@ void DetectionEngine::expireStale() {
                 _typeCounts[(uint8_t)_log[slot].type]--;
             }
         }
+        // Whatever this row ended up as, after the decision above.
+        if (_log[slot].active && (uint8_t)_log[slot].type < (uint8_t)DetectionType::COUNT)
+            tally[(uint8_t)_log[slot].type]++;
     }
+    for (uint8_t k = 0; k < (uint8_t)DetectionType::COUNT; k++) _typeCounts[k] = tally[k];
 }
 
 const Detection* DetectionEngine::logAt(uint8_t idx) const {
