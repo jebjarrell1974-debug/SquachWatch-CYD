@@ -1,5 +1,6 @@
 // SquachWatch-CYD — Squachy implementation
 #include "squachy.h"
+#include "appetite.h"
 #include "sound.h"
 #include "theme.h"
 #include "signatures.h"
@@ -1325,12 +1326,24 @@ static OutfitId currentOutfit() {
     return (OutfitId)s_outfitIdx;
 }
 
-// Permanent fur re-tint milestones, gated off the same lifetime total
-// as the detection-milestone quips (see MILESTONES) rather than a
-// separate threshold set — reuses s_cachedLifetimeTotal, which is kept
-// current by every DETECTION/BOOTED trigger. Legend also lights the
-// aura drawn behind him in drawBody().
-enum class GrowthStage : uint8_t { FLEDGLING, TRACKER, VETERAN, LEGEND };
+// Permanent fur re-tint milestones. These used to be gated off the
+// lifetime catch total, the same number as the MILESTONES quips. They are
+// now the only thing on the board driven by the APPETITE's level instead
+// (see appetite.h), which is what lets them go backwards: a Squachy left
+// starving loses levels and settles back to a plainer coat.
+//
+// Everything else that was gated on the catch count still is -- the
+// outfits, C1iPPY, the milestone quips, the stat lines, the DEX -- because
+// that count never goes down, and nothing earned may ever be taken away.
+//
+// Eight of them, so a stage fits the three spare bits of the SquachMesh
+// appearance word. LEGEND and up light the aura drawn behind him in
+// drawBody(); each stage past LEGEND tints that same fire its own colour.
+enum class GrowthStage : uint8_t {
+    FLEDGLING, TRACKER, VETERAN, LEGEND, MYTHIC, ELDER, APEX, ETERNAL
+};
+static_assert((uint8_t)GrowthStage::ETERNAL == (uint8_t)Appetite::Stage::ETERNAL,
+              "GrowthStage must stay index-for-index with Appetite::Stage");
 
 // The Legend look, worn before it is earned: the emulator, the console's
 // LEGEND, and builds that are not a release, so the aura can be looked at
@@ -1341,10 +1354,7 @@ bool legendPreview() { return s_legendPreview; }
 
 static GrowthStage currentStage() {
     if (s_legendPreview) return GrowthStage::LEGEND;
-    if (s_cachedLifetimeTotal >= 500) return GrowthStage::LEGEND;
-    if (s_cachedLifetimeTotal >= 100) return GrowthStage::VETERAN;
-    if (s_cachedLifetimeTotal >= 25)  return GrowthStage::TRACKER;
-    return GrowthStage::FLEDGLING;
+    return (GrowthStage)(uint8_t)Appetite::stage();
 }
 
 static char s_statBuf[56];
@@ -6050,7 +6060,14 @@ static int outfitReach(OutfitId o) {
 // The aura is the Legend's, and the master unlock's: "give me everything"
 // includes the best thing there is. Only the aura -- the unlock does not make
 // him a Legend, so his growth-stage colouring stays what he has earned.
-bool hasAura() { return currentStage() == GrowthStage::LEGEND || s_allOutfitsUnlocked; }
+bool hasAura() {
+    // From LEGEND UP, not at LEGEND only: there are four stages past it now,
+    // and the best thing there is does not switch off on the way through.
+    // OVER 9000 is still earned by tapping his shades while this is true,
+    // and once earned it stays earned -- it lives in its own saved flag
+    // (s_over9000Unlocked), which nothing in here can clear.
+    return (uint8_t)currentStage() >= (uint8_t)GrowthStage::LEGEND || s_allOutfitsUnlocked;
+}
 
 // How far past the top edge a costume is allowed to go, as a percentage of
 // his drawn height. Not zero: seating the horn and the ears completely
@@ -6098,6 +6115,37 @@ static const uint16_t AURA_COL[5] = {
 static const uint16_t AURA_LOW[5] = {
     yz565(0, 36, 170), yz565(0, 73, 255), yz565(0, 73, 255), yz565(36, 146, 255), yz565(36, 146, 255)
 };
+// A different fire for each stage past Legend, mixed into that same
+// five-stop ramp rather than drawn differently: no new shapes, no new
+// flash, and every surge, ember and floor ring keeps its exact geometry.
+// Legend itself keeps the original fire untouched, and the three stages
+// below it never light one. Deliberately NOT Theme colours: the ramp above
+// is theme-independent, and keeping these literal is what makes the tinted
+// ramp safe to cache across a theme change.
+static const uint16_t STAGE_AURA_TINT[8] = {
+    0, 0, 0, 0,
+    yz565(255,  73, 200),   // MYTHIC  -- rose
+    yz565(150,  60, 255),   // ELDER   -- violet
+    yz565( 60, 255, 140),   // APEX    -- jade
+    yz565(255, 255, 255),   // ETERNAL -- white hot
+};
+static const uint8_t STAGE_AURA_MIX[8] = { 0, 0, 0, 0, 90, 105, 95, 130 };
+
+// The ramp as his stage wears it. Rebuilt only when the stage changes, so
+// the per-point cost in the fire's draw loop stays one array read.
+static uint16_t s_auraRamp[5];
+static uint8_t  s_auraRampFor = 0xFF;
+static const uint16_t* auraRamp() {
+    const uint8_t st = (uint8_t)currentStage();
+    if (st != s_auraRampFor) {
+        const uint16_t tint = STAGE_AURA_TINT[st & 7];
+        const uint8_t  mix  = STAGE_AURA_MIX[st & 7];
+        for (uint8_t i = 0; i < 5; i++)
+            s_auraRamp[i] = mix ? Theme::blend(AURA_COL[i], tint, mix) : AURA_COL[i];
+        s_auraRampFor = st;
+    }
+    return s_auraRamp;
+}
 
 // 0..1: how far into a surge the aura is. One every 6.4 s, 0.7 s long, up
 // fast and down slow.
@@ -6139,9 +6187,10 @@ static const uint8_t AURA_N = 23;      // 11 + the peak + 11
 // The colour of his outline while the aura is on: the blue of the fire's
 // inner edge, flashing to ice on a surge.
 static uint16_t auraKey(uint32_t now, Mood m) {
+    const uint16_t* ar = auraRamp();
     if (m == Mood::SLEEPY)  return AURA_LOW[1];
-    if (m == Mood::SHOCKED) return ((now / 110u) & 1u) ? AURA_COL[2] : AURA_COL[1];
-    return auraSurge(now) > 0.5f ? AURA_COL[2] : AURA_COL[1];
+    if (m == Mood::SHOCKED) return ((now / 110u) & 1u) ? ar[2] : ar[1];
+    return auraSurge(now) > 0.5f ? ar[2] : ar[1];
 }
 
 static void auraBack(TFT_eSPI& t, int cx2, int hy, int ground, uint32_t now, Mood m, float scale) {
@@ -6152,7 +6201,7 @@ static void auraBack(TFT_eSPI& t, int cx2, int hy, int ground, uint32_t now, Moo
     const float tall  = asleep ? 0.45f : 1.0f;
     const uint32_t per = alarm ? 450u : (asleep ? 1800u : 900u);
     const uint32_t slot = now / (alarm ? 60u : 90u);
-    const uint16_t* col = asleep ? AURA_LOW : AURA_COL;
+    const uint16_t* col = asleep ? AURA_LOW : auraRamp();
     const float wt = (float)(now % per) / (float)per * 6.2831853f;
 
     // Two costumes give him a head far wider than his own -- the parka's hood
@@ -6278,7 +6327,7 @@ static void auraBack(TFT_eSPI& t, int cx2, int hy, int ground, uint32_t now, Moo
         for (uint8_t k = 0; k < 2; k++) {
             const uint32_t ph = (now + (uint32_t)k * 260u) % 520u;
             const int rx = S(18) + (int)(ph * (uint32_t)S(20) / 520u);
-            t.drawEllipse(cx2, ground - S(1), rx, (rx * 5) / 27, ph < 300u ? AURA_COL[3] : AURA_COL[4]);
+            t.drawEllipse(cx2, ground - S(1), rx, (rx * 5) / 27, ph < 300u ? col[3] : col[4]);
         }
     }
     if (asleep) return;
@@ -6292,9 +6341,9 @@ static void auraBack(TFT_eSPI& t, int cx2, int hy, int ground, uint32_t now, Moo
         const int y0 = hy + S((int)((h >> 8) % 40u)) - S(12);
         const int ex = x0 + side * (int)(ph * (uint32_t)S(5) / 1330u);
         const int ey = y0 - (int)(ph * (uint32_t)S(16) / 1330u);
-        if (ph < 600u)       t.fillRect(ex - 1, ey - 1, 3, 3, AURA_COL[4]);
-        else if (ph < 1050u) t.fillRect(ex, ey, 2, 2, AURA_COL[4]);
-        else                 t.drawPixel(ex, ey, AURA_COL[3]);
+        if (ph < 600u)       t.fillRect(ex - 1, ey - 1, 3, 3, col[4]);
+        else if (ph < 1050u) t.fillRect(ex, ey, 2, 2, col[4]);
+        else                 t.drawPixel(ex, ey, col[3]);
     }
 }
 
@@ -6495,6 +6544,24 @@ static void drawBody(TFT_eSPI& t, int cx, int hy, int headTopY, uint32_t now, Mo
         case GrowthStage::LEGEND:
             furMain  = blend(FUR_MAIN, AMBER, 110);
             furLight = blend(FUR_LIGHT, VAPOR_YELLOW, 110);
+            break;
+        // Past Legend. Each one is the same two blends as the stages before
+        // it, against a different colour -- no new art, nothing new to draw.
+        case GrowthStage::MYTHIC:
+            furMain  = blend(FUR_MAIN, VAPOR_PINK, 110);
+            furLight = blend(FUR_LIGHT, PINK, 110);
+            break;
+        case GrowthStage::ELDER:
+            furMain  = blend(FUR_MAIN, VAPOR_PURPLE, 125);
+            furLight = blend(FUR_LIGHT, VAPOR_PINK, 100);
+            break;
+        case GrowthStage::APEX:
+            furMain  = blend(FUR_MAIN, GREEN, 105);
+            furLight = blend(FUR_LIGHT, CYAN, 120);
+            break;
+        case GrowthStage::ETERNAL:
+            furMain  = blend(FUR_MAIN, WHITE, 150);
+            furLight = blend(FUR_LIGHT, WHITE, 185);
             break;
         default: break;
     }

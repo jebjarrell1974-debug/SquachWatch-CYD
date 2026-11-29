@@ -94,6 +94,7 @@ UI_SRCS  := $(SRC)/theme.cpp \
             $(SRC)/bingo.cpp \
             $(SRC)/ui_bingo.cpp \
             $(SRC)/dex.cpp \
+            $(SRC)/appetite.cpp \
             $(SRC)/regulars.cpp \
             $(SRC)/places.cpp \
             $(SRC)/notices.cpp \
