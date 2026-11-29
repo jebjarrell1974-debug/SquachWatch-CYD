@@ -13,7 +13,6 @@
 // Needed this early: the message helpers sit up with the visit machine,
 // above where the rest of this file pulls these in.
 #include "theme.h"
-#include "appetite.h"
 #include "security.h"   // the lock icon the counter tiles keep clear of
 #include "settings.h"
 #include "meshtalk.h"
@@ -3279,48 +3278,6 @@ static uint16_t counterCount(const DetectionEngine& eng, DetectionType t) {
     return n;
 }
 
-// His food bowl: the appetite's fullness (see appetite.h) as an object on
-// the floor rather than a meter in a corner. A shallow dish with kibble in
-// it, heaped when he is stuffed and bare when he is starving.
-//
-// Deliberately crude art -- an ellipse, a fill and two highlights. There is
-// 84 KB of flash left on this board and a bowl is not worth a sprite.
-static void drawFoodBowl(TFT_eSPI& t, int cx, int groundY, float uscale) {
-    auto U = [uscale](float v) { const int r = (int)(v * uscale + 0.5f); return r < 1 ? 1 : r; };
-    const uint8_t f  = Appetite::fullness();
-    const int     rw = U(14), rh = U(5);
-    // Its BOTTOM edge sits ON the ground line rather than its centre, and
-    // clear of the button bar: his own band runs a few rows INTO the bar
-    // (the bar paints over his shadow), so a bowl placed on HIS foot line
-    // is drawn underneath the buttons and never seen. Measured: feet at
-    // 219 on a 240-row panel, bar top at about 210.
-    const int     by = groundY - rh - U(3);
-
-    // The dish.
-    t.fillEllipse(cx, by, rw, rh, Theme::blend(Theme::BG, Theme::PURPLE, 110));
-    t.drawEllipse(cx, by, rw, rh, Theme::VAPOR_PURPLE);
-    // Its inside, so an empty bowl still reads as a bowl and not a stone.
-    t.fillEllipse(cx, by - U(1), rw - U(2), rh - U(1) > 0 ? rh - U(1) : 1,
-                  Theme::blend(Theme::BG, Theme::BLACK, 120));
-
-    // What is left in it. Width AND height follow the belly, so the last
-    // scraps sit low in the dish rather than shrinking to a thin disc.
-    if (f) {
-        const int kw = (int)((uint32_t)(rw - U(2)) * f / 100u);
-        const int kh = (int)((uint32_t)rh * f / 100u);
-        if (kw > 0) {
-            const uint16_t kib = f < AppetiteCfg::HUNGRY_BELOW
-                                 ? Theme::blend(Theme::AMBER, Theme::FUR_DARK, 140)
-                                 : Theme::blend(Theme::AMBER, Theme::FUR_DARK, 60);
-            t.fillEllipse(cx, by - U(1), kw, kh > 0 ? kh : 1, kib);
-            // A heaped bowl mounds up over the rim.
-            if (f > 80) t.fillEllipse(cx, by - rh + U(1), kw / 2, U(2), kib);
-        }
-    }
-    // The rim's near edge, on top of the contents, so the kibble sits IN it.
-    t.drawEllipse(cx, by, rw, rh, Theme::VAPOR_PURPLE);
-}
-
 // A counter tile drawn as a Windows XP taskbar button: a rounded box with a
 // glossy blue gradient, a small square "tray icon" in the device's own
 // colour, and white bold text. state 0 lit, 1 flashing for attention (XP's
@@ -5372,12 +5329,6 @@ void uiClearTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng, bool adv
         // his shadow goes, under his feet, and the bar paints over that --
         // so his soles, not his shadow, land on the bar's top line.
         {
-            // His bowl, on the floor beside him. Drawn BEFORE him so he can
-            // walk in front of it, and left of centre so it is not under his
-            // feet at rest. This is his belly made into a thing instead of a
-            // number: brimming, down to scraps, then scraped bare.
-            if (!Settings::boringMode())
-                drawFoodBowl(t, w / 5, sqFeet, (float)w / 320.0f);
             Squachy::setSizeBoost(soloBoost(t, Settings::squachySizePct()));
 #if defined(SQW_SMALL)
             // At 135 rows he fills his band: a bubble at its top sat on his
