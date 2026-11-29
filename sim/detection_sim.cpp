@@ -278,6 +278,10 @@ void DetectionEngine::decayChannelActivity() {}
 bool DetectionEngine::restRadios(bool) { return false; }
 void DetectionEngine::wakeRadios() {}
 bool DetectionEngine::radiosResting() { return false; }
+// ...and so they report listening, which keeps the appetite's awake clock
+// running in the emulator: a Squachy that never gets hungry on a desktop is
+// a Squachy whose hunger cannot be looked at.
+bool DetectionEngine::radiosListening() { return true; }
 
 // The watch build's boot report and its count of new Bluetooth arrivals
 // (detection.cpp has the real ones; no radios here, so none arrive).

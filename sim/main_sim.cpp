@@ -37,6 +37,7 @@
 #include "trail.h"
 #include "places.h"   // simMakeDetection(), for --alert on a kind the seeds lack
 #include "ui_diary.h"
+#include "ui_foodbowl.h"
 #include "ui_hunt.h"
 #include "ui_rawscan.h"
 #include "squachmesh.h"
@@ -46,6 +47,7 @@
 #include "ui_bingo.h"
 #include "ui_dex.h"
 #include "dex.h"
+#include "appetite.h"
 #include "regulars.h"
 #include "bingo.h"
 #include "blackbox.h"
@@ -315,10 +317,55 @@ static void simLoraPick(uint8_t net) {
     if (const char* ch = getenv("SQUACHSIM_LORACH")) Settings::setLoraTxChan(net != 0, ch);
 }
 
+// Walks the appetite up to a growth stage the only honest way in: by
+// feeding it, an hour at a time so the pacing caps keep lifting. Used by
+// SQUACHSIM_STAGE and by the foodbowl scene's --pose.
+// Walks the appetite up to a growth stage the only honest way in: by
+// feeding it. Used by SQUACHSIM_STAGE and by the foodbowl scene's --pose.
+//
+// Two things make this harder than "add XP". The per-day cap means a day is
+// worth 500 XP and no more, so the renderer's clock has to be wound forward
+// a day at a time or the appetite correctly refuses to learn anything else
+// (that was the first version of this, and it stuck at level 6). And he has
+// to be fed every hour: one catch an hour starves him faster than it feeds
+// him, and starving takes XP back.
+static void simSetStage(uint8_t want) {
+    if (want >= (uint8_t)Appetite::Stage::COUNT) return;
+    // Several types so the per-type diminishing returns stay out of the way,
+    // ten of each so an hour reaches its cap, and a fresh address every time
+    // so the once-per-device-per-day rule does too.
+    static const DetectionType MENU[] = {
+        DetectionType::AXON, DetectionType::SKIMMER, DetectionType::RAVEN,
+        DetectionType::FLOCK, DetectionType::TILE, DetectionType::CAMERA,
+        DetectionType::RING,
+    };
+    const uint32_t epoch0 = Clock::nowEpoch();
+    uint32_t epoch = epoch0 > 1767225600u ? epoch0 : 1767225600u;   // 2026-01-01
+    uint32_t serial = 0x100000, ms = 1000;
+    // Level 99 is 98,010 XP at 500 a day: about 196 days. 400 is room to
+    // spare, and the loop leaves the moment the stage asked for is reached.
+    for (uint32_t day = 0; day < 400 && (uint8_t)Appetite::stage() < want; day++) {
+        for (int h = 0; h < 5; h++) {            // five fed hours fills a day's cap
+            for (DetectionType ty : MENU)
+                for (int k = 0; k < 10; k++) {
+                    Appetite::note(ty, Dex::Rarity::RARE, serial++, false, false);
+                    Appetite::tick(ms += 7, true);
+                }
+            Appetite::devFastForward(60);
+        }
+        epoch += 86400u;
+        Clock::setEpoch(epoch);
+        Appetite::tick(ms += 7, true);           // ...and the day turns here
+    }
+    // Put the clock back, so a scene that prints a date prints the one it
+    // would have without this. A clock that was never set stays unset.
+    if (epoch0 > 1767225600u) Clock::setEpoch(epoch0);
+}
+
 static void usage() {
     fprintf(stderr,
         "usage: squachsim <screen> [out.png] [options]\n"
-        "  screens: clear log alert settings detfilter power diary hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora\n"
+        "  screens: clear log alert settings detfilter power diary foodbowl hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora\n"
         "  lora              the T-Deck's LORA page on a made-up band (sim/lora_sim.cpp), at\n"
         "                    Bluff Creek; render it --size 320x240. --tab 1 opens MESHCORE.\n"
         "                    SQUACHSIM_LORAQUIET=s: no packets for s seconds before the capture\n"
@@ -331,6 +378,10 @@ static void usage() {
         "  lorasettings      the T-Deck's LORA SETTINGS page (--size 320x240): --scroll n moves it n rows,\n"
         "                    --tap f:x:y taps it, SQUACHSIM_LORATYPE types into an open edit line\n"
         "                    ('|' is Enter), SQUACHSIM_LORAREST=1 says the radios are resting\n"
+        "  foodbowl          THE FOOD BOWL on a mid-game Squachy; --pose N (1-7) walks him\n"
+        "                    up to that growth stage so all eight coats can be looked at\n"
+        "  SQUACHSIM_STAGE=0..7 does the same for ANY scene, so his coats and the four\n"
+        "                    auras can be rendered on the main screen\n"
         "  dex               --pose N opens entry N\'s card (1-17); 0 is the index\n"
         "  myalerts          MY ALERTS with three patterns (SQUACHSIM_MYALERTS_EMPTY=1: none)\n"
         "  fieldguide        the CRYPTID FIELD GUIDE, nobody found yet; --pet 7 renders it with\n"
@@ -512,6 +563,14 @@ int main(int argc, char** argv) {
     Settings::load();
     Clock::begin();
     Regulars::begin();
+    // The appetite drives his growth stage now (see appetite.h), so it has
+    // to be live for EVERY scene, not just its own page -- without this the
+    // renderer draws a fledgling whatever the scene asked for, and the
+    // gallery loses seven of his eight coats. SQUACHSIM_STAGE=0..7 walks him
+    // to a stage for any scene, which is how the coats and the four auras
+    // get rendered.
+    Appetite::begin();
+    if (const char* st = getenv("SQUACHSIM_STAGE")) simSetStage((uint8_t)atoi(st));
     // Settings' own cycle* mutators are the only public way in, so walk
     // them to the requested index rather than reaching past the API.
     if (themeIdx >= 0) while ((int)Settings::paletteIndex() != themeIdx % (int)Theme::PALETTE_COUNT) Settings::cyclePalette();
@@ -897,6 +956,7 @@ int main(int argc, char** argv) {
         else if (screen == "ignorelist") uiIgnoreListTick(frame, t);
         else if (screen == "light")    uiLightTick(frame, t, engine);
         else if (screen == "diary")    uiDiaryTick(frame, t, engine);
+        else if (screen == "foodbowl") uiFoodBowlTick(frame, t, engine);
         else if (screen == "desk")     uiDeskTick(frame, t, engine);
         else if (screen == "zonecard") { uiClearTick(frame, t, engine, true, false); uiZoneCardDraw(frame, t); }
         else if (screen == "holidaycard") { December::setForce(1); uiClearTick(frame, t, engine, true, false); December::cardDraw(frame, t); }
@@ -1246,6 +1306,34 @@ int main(int argc, char** argv) {
         uiLoraSettingsInit(frame, true);
     }
     else if (screen == "wifiadd")    uiWifiAddInit(frame);
+    else if (screen == "foodbowl") {
+        // A mid-game Squachy, so every row on the card has something in it:
+        // seeded through the real migration path, then fed a few catches
+        // today and walked far enough to be peckish. --pose N sets the stage
+        // (1-7) so all eight coats can be looked at. begin() already ran up
+        // with the rest of the modules.
+        uint32_t byType[(uint8_t)DetectionType::COUNT] = {0};
+        byType[(uint8_t)DetectionType::FLOCK]  = 12;
+        byType[(uint8_t)DetectionType::AXON]   = 3;
+        byType[(uint8_t)DetectionType::AIRTAG] = 64;
+        byType[(uint8_t)DetectionType::TILE]   = 40;
+        byType[(uint8_t)DetectionType::RING]   = 18;
+        // Only if nothing has already set him up: SQUACHSIM_STAGE runs up in
+        // the common init, and migrate() REPLACES the XP rather than adding
+        // to it, so seeding after a stage walk would quietly undo it.
+        if (Appetite::xp() == 0)
+            Appetite::migrate(byType, (uint8_t)DetectionType::COUNT, 137, &Dex::rarity);
+        if (poseIdx > 0 && poseIdx < 8) simSetStage((uint8_t)poseIdx);
+        for (uint32_t k = 0; k < 9; k++) {
+            Appetite::note(k < 5 ? DetectionType::AIRTAG
+                         : k < 7 ? DetectionType::RING : DetectionType::FLOCK,
+                           k < 7 ? Dex::Rarity::COMMON : Dex::Rarity::UNCOMMON,
+                           0x5000 + k, false, false);
+            Appetite::tick(900000 + k, true);
+        }
+        Appetite::devFastForward(260);            // peckish, not starving
+        uiFoodBowlInit(frame);
+    }
     else if (screen == "dex") {
         // Eleven of the seventeen caught, through the engine's own door, with
         // a record for each so the cards have something to say. --pose N

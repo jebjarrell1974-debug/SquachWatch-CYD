@@ -99,6 +99,7 @@ UI_SRCS  := $(SRC)/theme.cpp \
             $(SRC)/places.cpp \
             $(SRC)/notices.cpp \
             $(SRC)/ui_dex.cpp \
+            $(SRC)/ui_foodbowl.cpp \
             $(SRC)/ui_cryptid_guide.cpp \
             $(SRC)/detection_info.cpp \
             $(SRC)/info_card.cpp \
