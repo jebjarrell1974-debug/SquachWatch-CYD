@@ -41,6 +41,7 @@ size_t encode(const Peer& p, uint8_t* out) {
     word |= (uint16_t)((p.shade  & maskOf(SHADE_BITS))  << SHADE_SHIFT);
     if (custom) word |= CUSTOM_BIT;
     if (p.aura) word |= AURA_BIT;
+    word |= (uint16_t)((p.stage & maskOf(STAGE_BITS)) << STAGE_SHIFT);
 
     memcpy(out, MAGIC, sizeof(MAGIC));
     out[4] = VERSION;
@@ -102,6 +103,9 @@ bool decode(const uint8_t* in, size_t len, Peer& out) {
     p.shade  = (uint8_t)((word >> SHADE_SHIFT)  & maskOf(SHADE_BITS));
     p.custom = custom;
     p.aura   = (word & AURA_BIT) != 0;
+    // Three bits cannot name a ninth stage, so this needs no clamp beyond
+    // the mask -- unlike the outfit index, which can.
+    p.stage  = (uint8_t)((word >> STAGE_SHIFT) & maskOf(STAGE_BITS));
     p.phone  = phone;
     memset(p.id, 0, sizeof p.id);
     if (phone) memcpy(p.id, in + len - PHONE_ID_LEN, PHONE_ID_LEN);

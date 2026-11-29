@@ -81,7 +81,7 @@ void phoneMac(const uint8_t id[PHONE_ID_LEN], uint8_t out[6]);
 //   bit      5   custom-name flag
 //   bit      4   outfit index, bit 4: OVER 9000 made seventeen
 //   bit      3   the Legend's aura is lit
-//   bits  0..2   spare            (3)
+//   bits  0..2   growth stage     (3)  -- 8 of them, see appetite.h
 //
 // SIZE is deliberately NOT here. Both Squachys are drawn at SMALL while
 // they are meeting -- that is what makes two of them fit -- so the peer's
@@ -108,6 +108,13 @@ static const uint16_t OUTFIT_HI_BIT = 1u << 4;
 // else's screen wearing it. Another spare bit, and a board from before it
 // draws him without the fire, which is what it did anyway.
 static const uint16_t AURA_BIT = 1u << 3;
+// His growth stage, 0..7, in the three bits that were spare. Eight stages is
+// exactly what three bits hold, which is why there are eight of them. A board
+// from before this ignores spare bits, so it draws a visitor at whatever
+// stage its own code would -- which is what it did anyway -- and the payload
+// is the same length it has always been.
+static const uint8_t  STAGE_SHIFT = 0, STAGE_BITS = 3;
+static const uint8_t  STAGE_N     = 8;
 
 struct Peer {
     uint8_t nick;              // index into the shared NICKNAMES table
@@ -119,6 +126,10 @@ struct Peer {
                                // five-field initialisers leave it off)
     bool    phone;             // the companion app, with an identity below
     uint8_t id[PHONE_ID_LEN];
+    // His growth stage (an Appetite::Stage, 0..7). LAST in the struct so
+    // every existing positional initialiser in this project still compiles
+    // and simply leaves it at FLEDGLING, exactly as `aura` was added.
+    uint8_t stage;
 };
 
 // Builds the advertised payload. Returns the number of bytes written, which

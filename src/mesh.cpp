@@ -15,6 +15,7 @@
 #if SQUACH_MESH
 #include "squachmesh.h"
 #include "squachy.h"
+#include "appetite.h"
 #include "settings.h"
 #include "meshmsg.h"
 #include "meshtalk.h"
@@ -183,6 +184,9 @@ size_t buildSelf(uint8_t* out) {
     me.outfit = Squachy::outfitIndex();
     me.shade  = Squachy::shadesIndex();
     me.aura   = Squachy::hasAura() && Settings::auraShown();
+    // The stage itself, in the three bits that used to be spare. Sent whether
+    // or not the aura is lit: the aura is a setting, the stage is a fact.
+    me.stage  = (uint8_t)Appetite::stage();
     const char* cn = Squachy::customName();
     me.custom = (cn && cn[0]);
     me.name[0] = '\0';

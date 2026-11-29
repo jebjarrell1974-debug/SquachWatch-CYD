@@ -51,5 +51,40 @@ int main() {
     assert(n == SquachMesh::LEN_INDEXED);
     assert(MeshAppearancePolicy::changed(after, n, before, m));
     assert(!MeshAppearancePolicy::changed(after, 0, before, 0));
-    std::puts("PASS: outfit, shade and name updates change advertised payload");
+    memcpy(before, after, n);
+
+    // ---- the growth stage, in the three bits that used to be spare -------
+    // It rides the appearance word, so levelling up must reach the air the
+    // same way a new hat does -- and it must not cost the payload a byte.
+    for (uint8_t st = 0; st < SquachMesh::STAGE_N; st++) {
+        me.stage = st;
+        const size_t k = SquachMesh::encode(me, after);
+        assert(k == SquachMesh::LEN_INDEXED);     // same length, every stage
+        SquachMesh::Peer back = {};
+        assert(SquachMesh::decode(after, k, back));
+        assert(back.stage == st);                 // and it survives the trip
+        assert(back.outfit == me.outfit && back.shade == me.shade &&
+               back.nick == me.nick && back.aura == me.aura);
+    }
+    me.stage = 0;
+    n = SquachMesh::encode(me, before);
+    me.stage = 4;                                 // FLEDGLING -> MYTHIC
+    const size_t q = SquachMesh::encode(me, after);
+    assert(q == n);
+    assert(MeshAppearancePolicy::changed(after, q, before, n));
+
+    // The aura bit and the stage bits are neighbours; neither may bleed into
+    // the other, which is the one way this packing could go wrong unnoticed.
+    me.stage = 7;
+    me.aura  = false;
+    SquachMesh::encode(me, after);
+    SquachMesh::Peer back = {};
+    assert(SquachMesh::decode(after, SquachMesh::LEN_INDEXED, back));
+    assert(back.stage == 7 && !back.aura);
+    me.aura = true;
+    SquachMesh::encode(me, after);
+    assert(SquachMesh::decode(after, SquachMesh::LEN_INDEXED, back));
+    assert(back.stage == 7 && back.aura);
+
+    std::puts("PASS: outfit, shade, name and growth stage reach the air, payload unchanged");
 }
