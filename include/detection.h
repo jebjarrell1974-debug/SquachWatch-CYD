@@ -378,6 +378,13 @@ public:
     bool     restRadios(bool bleToo);
     void     wakeRadios();
     bool     radiosResting();
+    // True while the radios are really sniffing. False while they are
+    // resting on the watch's duty cycle and false while an update owns
+    // them. A manual raw scan still counts: the continuous scan keeps
+    // capturing right through one. This is what the appetite counts its
+    // awake minutes on (see appetite.h, rule F) -- a board that is not
+    // listening cannot get hungry.
+    bool     radiosListening();
 
     // ---- Watched target ("stalker tracker") --------------------------
     // Session-only (not persisted to NVS -- resets on reboot). One

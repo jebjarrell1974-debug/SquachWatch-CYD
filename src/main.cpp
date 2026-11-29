@@ -134,6 +134,7 @@ static void cydGpsTick(uint32_t now);
 #include "ui_bingo.h"
 #include "bingo.h"
 #include "dex.h"
+#include "appetite.h"
 #include "ui_dex.h"
 #include "ui_cryptid_guide.h"
 #include "regulars.h"
@@ -7117,6 +7118,20 @@ void setup() {
     Bingo::begin(engine);
     Dex::begin();
     Regulars::begin();
+    // The appetite (see appetite.h), after the engine for the same reason as
+    // the bingo card: its one-time seeding reads the lifetime counts.
+    Appetite::begin();
+    {
+        // A board that already has catches on it keeps them: XP is seeded
+        // from the by-type counts at the rarity weights, and then raised if
+        // need be so the growth stage it had under the old catch-count rule
+        // survives the update. Runs once in the life of a board.
+        uint32_t byType[(uint8_t)DetectionType::COUNT];
+        for (uint8_t i = 0; i < (uint8_t)DetectionType::COUNT; i++)
+            byType[i] = engine.lifetimeTypeCount((DetectionType)i);
+        Appetite::migrate(byType, (uint8_t)DetectionType::COUNT,
+                          engine.lifetimeTotal(), &Dex::rarity);
+    }
     // The trail: where the board has been, with the saved networks naming HOME.
     Places::begin();
     Places::setHomeCheck([](const char* ssid) { return OtaWifi::savedIndexOf(ssid) >= 0; });
@@ -8677,6 +8692,15 @@ void loop() {
     Bingo::tick(now);
     Dex::tick(now);
     Regulars::tick(now);
+    // The appetite. `awake` is the whole of rule F: hunger, starving and XP
+    // advance only while the radios are really listening -- not while the
+    // board is off (it is not running at all then), not while they rest on
+    // the watch's duty cycle, not while an update owns them, and not in
+    // CHARGE MODE, which switches them off to charge faster. HIBERNATE is
+    // checked inside the module, since it pauses XP as well.
+    Appetite::tick(now, engine.radiosListening() && !chargeModeOn());
+    // And it joins the lifetime counts in reaching flash before a restart.
+    if (OtaCore::restartPending()) Appetite::flush();
     {
         DetectionType bt = DetectionType::UNKNOWN;
         char sub[40];

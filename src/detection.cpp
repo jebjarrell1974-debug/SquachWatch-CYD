@@ -14,6 +14,7 @@
 #include "bingo.h"
 #include "dex.h"
 #include "regulars.h"
+#include "appetite.h"
 #include "my_alerts.h"
 #include "clock.h"
 #include "sound.h"
@@ -2570,6 +2571,10 @@ void DetectionEngine::wakeRadios() {
 
 bool DetectionEngine::radiosResting() { return g_rawMode == RawScanMode::REST; }
 
+bool DetectionEngine::radiosListening() {
+    return g_rawMode != RawScanMode::REST && g_rawMode != RawScanMode::UPDATE;
+}
+
 void DetectionEngine::watchBle(const uint8_t* mac, const char* name) {
     _watchKind = WatchKind::BLE;
     memcpy(_watchMac, mac, 6);
@@ -2968,6 +2973,10 @@ void DetectionEngine::pushLog(const Detection& d) {
     Serial.printf("[det] new %s %02x:%02x:%02x:%02x:%02x:%02x on ch %u, %d dBm\n", detectionTypeName(d.type),
                   d.mac[0], d.mac[1], d.mac[2], d.mac[3], d.mac[4], d.mac[5], (unsigned)d.channel, (int)d.rssi);
 #endif
+    // The appetite's "never tasted that before" bonus asks about the by-type
+    // count AS IT STANDS, so it has to be read before the increment below.
+    const bool appetiteFirstEver = (uint8_t)d.type < (uint8_t)DetectionType::COUNT &&
+                                   _lifetimeByType[(uint8_t)d.type] == 0;
     _lifetimeTotal++;
     if ((uint8_t)d.type < (uint8_t)DetectionType::COUNT) _lifetimeByType[(uint8_t)d.type]++;
     // Counted here, on the Bluetooth host task, and written to flash from
@@ -2978,6 +2987,14 @@ void DetectionEngine::pushLog(const Detection& d) {
     _lifetimeDirty = true;
     Bingo::note(d.type);
     Dex::note(d.type, d.rssi);
+    // The appetite, on the same terms as Bingo and the DEX: this runs on the
+    // Bluetooth host task, so it hashes the address (six multiplies), pushes
+    // eight bytes into a ring and returns. Every sum and every flash write
+    // this leads to happens in Appetite::tick(), from loop(). The address is
+    // hashed and dropped -- nothing in that module ever holds one.
+    Appetite::note(d.type, Dex::rarity(d.type), Appetite::hashDevice(d.mac),
+                   appetiteFirstEver,
+                   Regulars::daysFor(d.mac) >= AppetiteCfg::REGULAR_DAYS);
     const uint8_t next = (uint8_t)((_sdQHead + 1) % SD_Q_CAP);
     if (next != _sdQTail) { _sdQ[_sdQHead] = d; _sdQHead = next; }
     queueBlackBox(d, false);
