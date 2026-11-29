@@ -38,6 +38,8 @@ enum class SettingsRow : uint8_t {
     OUTFIT,
     PET,
     VIEW_DIARY,
+    FOOD_BOWL,      // opens THE FOOD BOWL: his level, his belly, today's diet
+    HIBERNATE,      // pauses hunger, starving and XP together (see appetite.h)
     RESET_STATS,
     SQUACHY_NAME,   // opens the payphone; SquachMesh builds only
     SQUACHMESH,     // announce ourselves to other SquachWatches

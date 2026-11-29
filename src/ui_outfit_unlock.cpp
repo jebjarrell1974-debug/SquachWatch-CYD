@@ -3,13 +3,17 @@
 #include "theme.h"
 #include "squachy.h"
 #include "detection.h"
+#include "appetite.h"
 #include <Arduino.h>
 
 static uint8_t  s_outfitIdx = 0;
 static uint32_t s_openedAt  = 0;
 // Which card this is. Everything structural below is shared; only the
 // headline, what stands on the stage, and the footer line differ.
-static bool     s_petCard   = false;
+enum class CardMode : uint8_t { OUTFIT, PET, STAGE };
+static CardMode s_mode     = CardMode::OUTFIT;
+static uint8_t  s_stageIdx = 0;
+static bool     s_stageUp  = true;
 
 // Long enough that a touch still settling from whatever screen was up
 // when this opened cannot dismiss it, short enough that a player who
@@ -31,12 +35,19 @@ static void openCard(TFT_eSPI& t) {
 
 void uiOutfitUnlockInit(TFT_eSPI& t, uint8_t outfitIdx) {
     s_outfitIdx = outfitIdx;
-    s_petCard   = false;
+    s_mode      = CardMode::OUTFIT;
     openCard(t);
 }
 
 void uiPetUnlockInit(TFT_eSPI& t) {
-    s_petCard = true;
+    s_mode = CardMode::PET;
+    openCard(t);
+}
+
+void uiStageUnlockInit(TFT_eSPI& t, uint8_t stageIdx, bool up) {
+    s_mode     = CardMode::STAGE;
+    s_stageIdx = stageIdx;
+    s_stageUp  = up;
     openCard(t);
 }
 
@@ -162,8 +173,16 @@ void uiOutfitUnlockTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng) {
     // Bangers MD face does not shrink, so a portrait screen needs the
     // two-line form. Measured rather than assumed so a font change
     // cannot silently push it off the edge.
-    const char* headOne = s_petCard ? "PET UNLOCKED" : "OUTFIT UNLOCKED";
-    const char* headTwo = s_petCard ? "PET"          : "OUTFIT";
+    const char* headOne = s_mode == CardMode::PET   ? "PET UNLOCKED"
+                        : s_mode == CardMode::STAGE ? (s_stageUp ? "NEW STAGE" : "STAGE LOST")
+                                                    : "OUTFIT UNLOCKED";
+    // The stacked form drops the second word, which the card then draws as
+    // "UNLOCKED" below it -- so the stage card's own second word goes here.
+    const char* headTwo = s_mode == CardMode::PET   ? "PET"
+                        : s_mode == CardMode::STAGE ? "STAGE"
+                                                    : "OUTFIT";
+    const char* headTail = s_mode == CardMode::STAGE ? (s_stageUp ? "REACHED" : "LOST")
+                                                     : "UNLOCKED";
     const int oneLineW = Theme::bangersTextWidth(headOne, Theme::BangersSize::MD);
     const bool stacked = oneLineW > (w - 16);
     const int  headTop = panelY + 10;
@@ -175,7 +194,7 @@ void uiOutfitUnlockTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng) {
     {
         const int plateH = (stacked ? lineH * 2 : lineH) + 12;
         const int plateW = (stacked
-                            ? Theme::bangersTextWidth("UNLOCKED", Theme::BangersSize::MD)
+                            ? Theme::bangersTextWidth(headTail, Theme::BangersSize::MD)
                             : oneLineW) + 18;
         t.fillRect((w - plateW) / 2, headTop - 6, plateW, plateH, Theme::BG);
         t.drawRect((w - plateW) / 2, headTop - 6, plateW, plateH,
@@ -183,7 +202,7 @@ void uiOutfitUnlockTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng) {
     }
     if (stacked) {
         drawRainbowHeadline(t, w / 2, headTop,         headTwo,    now, reveal);
-        drawRainbowHeadline(t, w / 2, headTop + lineH, "UNLOCKED", now, reveal);
+        drawRainbowHeadline(t, w / 2, headTop + lineH, headTail, now, reveal);
     } else {
         drawRainbowHeadline(t, w / 2, headTop, headOne, now, reveal);
     }
@@ -195,7 +214,7 @@ void uiOutfitUnlockTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng) {
     const int footerTop = panelY + panelH - footerH;
     const int stageH    = footerTop - headBottom;
 
-    if (stageH > 40 && s_petCard) {
+    if (stageH > 40 && s_mode == CardMode::PET) {
         // BOTH of them, either side of him. The unlock hands over two
         // companions, not one, and a card showing a single figure would be
         // the same half-answer the bubble line already gives -- somebody
@@ -242,9 +261,12 @@ void uiOutfitUnlockTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng) {
         // new costume without switching the player into it. Cleared
         // immediately after -- leaving it set would take over every
         // other screen that draws him.
-        Squachy::setOutfitPreview((int8_t)s_outfitIdx);
+        //
+        // The stage card sets NO override: the point of it is the coat and
+        // the aura he is wearing right now, in whatever costume he has on.
+        if (s_mode != CardMode::STAGE) Squachy::setOutfitPreview((int8_t)s_outfitIdx);
         Squachy::drawWaving(t, w / 2, footerTop - 4, now, scale, nullptr, false, 0);
-        Squachy::setOutfitPreview(-1);
+        if (s_mode != CardMode::STAGE) Squachy::setOutfitPreview(-1);
     }
 
     // ---- name + dismiss hint ---------------------------------------------
@@ -252,8 +274,9 @@ void uiOutfitUnlockTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng) {
     // WHERE TO FIND THEM, because the row it points at did not exist until
     // this moment -- SettingsRow::PET is skipped entirely while the pet is
     // locked, so earning it makes a new row appear with nothing to say so.
-    const char* name = s_petCard ? "SETTINGS > PET"
-                                 : Squachy::outfitNameAt(s_outfitIdx);
+    const char* name = s_mode == CardMode::PET   ? "SETTINGS > PET"
+                     : s_mode == CardMode::STAGE ? Appetite::stageName((Appetite::Stage)s_stageIdx)
+                                                 : Squachy::outfitNameAt(s_outfitIdx);
     t.setTextSize(2);
     t.setTextColor(Theme::VAPOR_YELLOW);
     int nw = t.textWidth(name);

@@ -1,5 +1,6 @@
 // SquachWatch-CYD — settings screen implementation
 #include "ui_settings.h"
+#include "appetite.h"
 #include "gnss.h"
 #if !defined(ESP32)
 #include <stdlib.h>     // getenv: the emulator's SQUACHSIM_SPEAKER
@@ -133,6 +134,8 @@ static const SettingsRow ALL_ROWS[] = {
     // -- see APPEARANCE_ROWS. Everything about how he LOOKS is on one page;
     // what stays here is what he DOES.
     SettingsRow::REPLAY_INTRO, SettingsRow::SHOW_OFF, SettingsRow::VIEW_DIARY,
+    // The appetite's page, next to the diary, and the switch that pauses it.
+    SettingsRow::FOOD_BOWL, SettingsRow::HIBERNATE,
     SettingsRow::BINGO, SettingsRow::DEX, SettingsRow::CRYPTID_GUIDE,
 #if SQUACH_MESH
     SettingsRow::JOURNAL,   // random encounters: who has turned up, and how often they roll
@@ -467,6 +470,8 @@ static RowGroupId groupFor(SettingsRow r) {
         case SettingsRow::SQUACHMESH:
         case SettingsRow::REPLAY_INTRO:
         case SettingsRow::VIEW_DIARY:
+        case SettingsRow::FOOD_BOWL:
+        case SettingsRow::HIBERNATE:
         case SettingsRow::BINGO:
         case SettingsRow::DEX:
         case SettingsRow::CRYPTID_GUIDE:
@@ -1757,6 +1762,15 @@ static void rowContent(SettingsRow r, const DetectionEngine& eng, char* valBuf, 
             break;
         case SettingsRow::VIEW_DIARY:
             label = "SQUACHY'S DIARY";
+            break;
+        case SettingsRow::FOOD_BOWL:
+            label = "FOOD BOWL"; value = ">";
+            break;
+        case SettingsRow::HIBERNATE:
+            // Not a Settings key: the switch lives with the state it pauses,
+            // so there is one place that knows whether he is asleep.
+            label = "HIBERNATE";
+            value = Appetite::hibernating() ? "ON" : "OFF";
             break;
         case SettingsRow::BINGO: {
             label = "BINGO";

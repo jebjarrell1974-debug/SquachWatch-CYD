@@ -1,5 +1,6 @@
 // SquachWatch-CYD — wall-clock time. See clock.h.
 #include "clock.h"
+#include "appetite.h"
 #include "december.h"
 #include "serial_flush.h"
 #include "security.h"   // a locked device takes no console commands
@@ -715,6 +716,23 @@ void pollSerial() {
         }
 #endif
         if (strcasecmp(line, "LEGEND") == 0) { g_consoleLegend = true; continue; }
+        // HUNGER <awake minutes>: pretends that many awake minutes went by,
+        // so getting him hungry, empty and starving is a line on the console
+        // instead of a ten-hour wait. Bare HUNGER prints where he stands.
+        // Only ever ADVANCES the appetite's own clock -- it cannot hand him
+        // XP, and it cannot make him hungry while he is hibernating.
+        if (strncasecmp(line, "HUNGER", 6) == 0 && (line[6] == 0 || line[6] == ' ')) {
+            const int mins = line[6] == ' ' ? atoi(line + 7) : 0;
+            if (mins > 0) Appetite::devFastForward((uint32_t)mins);
+            Serial.printf("[appetite] level %u (%s), %lu XP, %u%% full, %lu awake min%s\n",
+                          (unsigned)Appetite::level(),
+                          Appetite::stageName(Appetite::stage()),
+                          (unsigned long)Appetite::xp(),
+                          (unsigned)Appetite::fullness(),
+                          (unsigned long)Appetite::awakeMinutes(),
+                          Appetite::hibernating() ? ", HIBERNATING" : "");
+            continue;
+        }
 #if SQW_TRACKBALL
         if (strcasecmp(line, "TBALL") == 0) {
             g_ballTrace = !g_ballTrace;

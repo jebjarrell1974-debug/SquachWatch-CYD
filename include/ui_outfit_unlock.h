@@ -25,6 +25,15 @@ void uiOutfitUnlockInit(TFT_eSPI& t, uint8_t outfitIdx);
 // until then, which nothing told you about. The footer is that fix.
 void uiPetUnlockInit(TFT_eSPI& t);
 
+// And the same card for a new GROWTH STAGE (see appetite.h): he has levelled
+// far enough to change coat. `stageIdx` is an Appetite::Stage, and `up` is
+// false when he has gone the other way -- the one celebration on this board
+// that can also be a condolence, because the stage is the one thing the
+// appetite is allowed to take back. Squachy stands on the stage in his own
+// current costume, already wearing the new coat and aura, because the whole
+// render path reads the live stage.
+void uiStageUnlockInit(TFT_eSPI& t, uint8_t stageIdx, bool up);
+
 void uiOutfitUnlockTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng);
 
 // True once the popup has been on screen long enough to be dismissable —

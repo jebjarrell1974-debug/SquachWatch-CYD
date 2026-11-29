@@ -398,6 +398,7 @@ static void drawCrashCard(TFT_eSPI& t) {
 #include "info_card.h"
 #include "trail.h"
 #include "ui_diary.h"
+#include "ui_foodbowl.h"
 #include "ui_outfit.h"
 #include "pet.h"
 #include "ui_outfit_unlock.h"
@@ -2027,7 +2028,7 @@ static uint8_t stickStopsBuild(StickPt* out, uint8_t cap) {
             add(bar.x[2] + bar.w[2] / 2, bar.y + bar.h / 2);
         return n;
     }
-    if (state == AppState::DIARY) {
+    if (state == AppState::DIARY || state == AppState::FOOD_BOWL) {
         add(w / 2, h / 2);              // anywhere goes back
         return n;
     }
@@ -3774,6 +3775,7 @@ static bool stickBackPoint(StickPt& at) {
         case AppState::ALERT:       return put(w / 3, h / 2);   // the plate: a tap anywhere dismisses
         case AppState::WATCH_ALERT: return put(w / 2, h / 3);
         case AppState::DIARY:
+        case AppState::FOOD_BOWL:
         case AppState::OUTFIT:      return put(w / 2, h / 2);   // a tap away from the arrows goes back
         // Screens whose BACK is only found by a test that answers without
         // acting. The choice on a question screen is the safe one.
@@ -3927,6 +3929,15 @@ static void enterPetUnlock() {
     uiPetUnlockInit(*canvas);
 }
 
+// A new growth stage, up or down. The same screen state and the same dismiss
+// path again -- the third mode of one card.
+static void enterStageUnlock(uint8_t stageIdx, bool up) {
+    state = AppState::OUTFIT_UNLOCK;
+    outfitUnlockStart = millis();
+    transitionStart = outfitUnlockStart;
+    uiStageUnlockInit(*canvas, stageIdx, up);
+}
+
 // Pops the celebration if Squachy has earned anything that has not been
 // shown yet. Polled from CLEAR rather than pushed from the unlock sites:
 // an outfit can be earned mid-ALERT (the detection that crossed the
@@ -3941,6 +3952,12 @@ static bool maybeEnterOutfitUnlock() {
     // same moment would have its costume pushed behind a card it has nothing
     // to do with. Whichever is left is picked up on the next poll.
     if (Squachy::consumePetUnlockCard()) { enterPetUnlock(); return true; }
+    // And a growth stage, last of the three: an outfit crossed by the same
+    // catch is the thing that was being worked towards, and the new coat is
+    // on him either way by the time this card is seen.
+    Appetite::Stage st;
+    bool up = true;
+    if (Appetite::takeStageChange(st, up)) { enterStageUnlock((uint8_t)st, up); return true; }
     return false;
 }
 
@@ -4657,6 +4674,13 @@ static void enterDiary() {
     state = AppState::DIARY;
     transitionStart = millis();
     uiDiaryInit(*canvas);
+}
+
+// THE FOOD BOWL. Same shape as the diary: a read-only panel, tap to leave.
+static void enterFoodBowl() {
+    state = AppState::FOOD_BOWL;
+    transitionStart = millis();
+    uiFoodBowlInit(*canvas);
 }
 
 static void enterOutfit() {
@@ -8698,9 +8722,34 @@ void loop() {
     // the watch's duty cycle, not while an update owns them, and not in
     // CHARGE MODE, which switches them off to charge faster. HIBERNATE is
     // checked inside the module, since it pauses XP as well.
-    Appetite::tick(now, engine.radiosListening() && !chargeModeOn());
+    // CHARGE MODE is not a thing on every board -- chargeModeOn() only
+    // exists under the same guard its state does -- and where there is no
+    // such mode there is nothing to ask. The T-Watch's own way of switching
+    // the radios off is its duty cycle, which radiosListening() covers.
+#if defined(ESP32) && !defined(TWATCH_S3)
+    const bool appetiteAwake = engine.radiosListening() && !chargeModeOn();
+#else
+    const bool appetiteAwake = engine.radiosListening();
+#endif
+    Appetite::tick(now, appetiteAwake);
     // And it joins the lifetime counts in reaching flash before a restart.
     if (OtaCore::restartPending()) Appetite::flush();
+    // What he has to say about it, through the same announce() the update
+    // notice uses -- the text is a literal in appetite.cpp, so it outlives
+    // the bubble. Held until he is actually on the main screen with his
+    // bubble free: "I could eat" is not worth interrupting an ALERT for, and
+    // the module keeps four lines waiting. Six seconds apart so a poisoned
+    // line and a new-taste line do not land on top of each other.
+    if (state == AppState::CLEAR && !Security::locked()) {
+        static uint32_t s_appetiteSaidMs = 0;
+        if (!s_appetiteSaidMs || (now - s_appetiteSaidMs) > 6000u) {
+            const Appetite::Line al = Appetite::takeLine();
+            if (al != Appetite::Line::NONE) {
+                s_appetiteSaidMs = now;
+                Squachy::announce(Appetite::lineText(al));
+            }
+        }
+    }
     {
         DetectionType bt = DetectionType::UNKNOWN;
         char sub[40];
@@ -9089,7 +9138,8 @@ void loop() {
          state == AppState::OUTFIT || state == AppState::RAWSCAN || state == AppState::DETECTION_FILTER ||
          state == AppState::IGNORE_LIST || state == AppState::POWER_SAVER || state == AppState::SECURITY ||
          state == AppState::STATUS_LIGHT ||
-         state == AppState::DIARY || state == AppState::HUNT || state == AppState::DIAGNOSTICS ||
+         state == AppState::DIARY || state == AppState::FOOD_BOWL ||
+         state == AppState::HUNT || state == AppState::DIAGNOSTICS ||
          state == AppState::CRYPTID_GUIDE ||
          state == AppState::DESK) &&
         Theme::lockButtonHit(tp.x, tp.y, tft.width())) {
@@ -11082,6 +11132,13 @@ void loop() {
                             engine.resetLifetime();
                             Dex::reset();
                             Regulars::reset();
+                            // The appetite goes with them: XP, level, belly
+                            // and awake clock all back to a fresh board.
+                            // AFTER resetLifetime(), so there is nothing
+                            // left to re-seed from -- and Appetite::reset()
+                            // marks the migration done anyway, so a wipe
+                            // cannot be undone on the next boot.
+                            Appetite::reset();
                         } else if (pending == SettingsRow::REPLAY_INTRO) {
                             Squachy::replayIntro();
                             enterClear();
@@ -11446,6 +11503,10 @@ void loop() {
                             break;
                         case SettingsRow::BANTER:       Settings::cycleBanter(); break;
                         case SettingsRow::VIEW_DIARY:   enterDiary(); break;
+                        case SettingsRow::FOOD_BOWL:    enterFoodBowl(); break;
+                        case SettingsRow::HIBERNATE:
+                            Appetite::setHibernating(!Appetite::hibernating());
+                            break;
                         case SettingsRow::BINGO:        enterBingo(); break;
                         case SettingsRow::DEX:          enterDex(); break;
                         case SettingsRow::CRYPTID_GUIDE:
@@ -12765,6 +12826,14 @@ void loop() {
                     if (s_colorCheckFromSettings) enterSettings();
                     else                           enterClear();
                 }
+            }
+            break;
+        }
+        case AppState::FOOD_BOWL: {
+            drawTwoBand([&](TFT_eSPI& t, bool) { uiFoodBowlTick(t, now, engine); });
+            if (tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
+                lastTouch = now;
+                enterClear();
             }
             break;
         }
